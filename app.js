@@ -10,6 +10,7 @@
     Spanish: { color: '#d27d6b', d: 'M4 5h16v11h-9l-5 4v-4H4z' }
   };
   const NAMES = Object.keys(SUBJECTS);
+  const DATES = { exam: 'Exam', deadline: 'Deadline' };
   const TABS = [
     ['home', 'Home', 'M12 3l10 9h-3v9h-5v-6h-4v6H5v-9H2z'],
     ['calendar', 'Calendar', 'M7 2h2v2h6V2h2v2h4v5H3V4h4zM3 10h18v11H3z'],
@@ -19,7 +20,7 @@
 
   /* ---------- data ---------- */
   const fresh = () => ({
-    v: 1, name: '', goalMin: 180, weekendMin: 270, vaultStart: 0, setAt: 0, payouts: [], gone: {},
+    v: 1, name: '', goalMin: 180, weekendMin: 270, vaultStart: 0, setAt: 0, payouts: [], gone: {}, skip: { date: '', names: [] },
     targets: { Maths: 10, Physics: 7, Spanish: 1, Economics: 3, 'Computer Science': 3, English: 2 },
     items: [], events: [], last: { min: 30, picked: ['Maths'] }
   });
@@ -34,6 +35,7 @@
     d.weekendMin = num(raw.weekendMin, 270) || 270;
     d.vaultStart = num(raw.vaultStart, 0);
     d.setAt = num(raw.setAt, 0);
+    if (raw.skip && isDate(raw.skip.date) && Array.isArray(raw.skip.names)) d.skip = { date: raw.skip.date, names: NAMES.filter((n) => raw.skip.names.includes(n)) };
     Object.entries(raw.gone || {}).forEach(([id, t]) => { if (num(t, 0)) d.gone[id] = t; });
     d.payouts = (Array.isArray(raw.payouts) ? raw.payouts : []).filter((p) => p && isDate(p.date) && num(p.cents, 0) > 0)
       .map((p) => ({ id: String(p.id), date: p.date, cents: Math.round(p.cents), note: String(p.note || '').slice(0, 80), at: num(p.at, 0) }));
@@ -49,7 +51,9 @@
     if (raw.last && Array.isArray(raw.last.picked)) d.last = { min: Math.min(779, Math.floor(num(raw.last.min, 30))), picked: raw.last.picked.filter((n) => NAMES.includes(n)) };
     d.events = raw.events.filter((e) => e && isDate(e.date)).map((e) => ({
       id: String(e.id), date: e.date, name: String(e.name || '').slice(0, 120),
-      time: /^\d{2}:\d{2}$/.test(e.time) ? e.time : '', at: num(e.at, 0)
+      time: /^\d{2}:\d{2}$/.test(e.time) ? e.time : '', end: /^\d{2}:\d{2}$/.test(e.end) ? e.end : '', at: num(e.at, 0),
+      // an exam or a deadline is an event that belongs to a subject
+      kind: DATES[e.kind] ? e.kind : '', subject: DATES[e.kind] ? (NAMES.includes(e.subject) ? e.subject : NAMES[0]) : ''
     }));
     return d;
   }
@@ -72,9 +76,26 @@
       data[k].forEach((r) => { if (before.get(r.id) !== JSON.stringify(r)) r.at = now; before.delete(r.id); });
       before.forEach((v, id) => { data.gone[id] = now; });
     });
-    if (['name', 'goalMin', 'weekendMin', 'vaultStart', 'targets'].some((k) => JSON.stringify(saved[k]) !== JSON.stringify(data[k]))) data.setAt = now;
+    if (['name', 'goalMin', 'weekendMin', 'vaultStart', 'targets', 'skip'].some((k) => JSON.stringify(saved[k]) !== JSON.stringify(data[k]))) data.setAt = now;
   }
   function save() { stamp(); write(); Sync.soon(); }
+
+  // The running timer lives on this device only. It stores moments, not ticks, so it
+  // keeps the right time while the phone is locked or the app is closed.
+  const TIMER = 'organisation.timer';
+  function loadTimer() {
+    try {
+      const t = JSON.parse(localStorage.getItem(TIMER));
+      return t && NAMES.includes(t.subject) && isDate(t.day) && num(t.min, 0) > 0
+        ? { subject: t.subject, min: t.min, id: String(t.id || ''), day: t.day, since: num(t.since, 0), banked: num(t.banked, 0) } : null;
+    } catch { return null; }
+  }
+  let timer = loadTimer();
+  function setTimer(next) {
+    timer = next;
+    try { if (next) localStorage.setItem(TIMER, JSON.stringify(next)); else localStorage.removeItem(TIMER); } catch { saveFailed = true; }
+  }
+  const elapsed = () => timer.banked + (timer.since ? Math.max(0, Date.now() - timer.since) : 0);
 
   /* ---------- helpers ---------- */
   const pad = (n) => String(n).padStart(2, '0');
@@ -100,9 +121,9 @@
   // A session can be split between subjects; planned blocks have just one.
   const partsOf = (i) => (i.parts && i.parts.length ? i.parts : [{ s: i.subject, m: i.min }]);
   const minutesOn = (list, n) => list.reduce((a, i) => a + partsOf(i).reduce((b, p) => b + (p.s === n ? p.m : 0), 0), 0);
+  const monday = () => { const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return key(d); };
   const thisWeek = () => {
-    const monday = new Date(); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-    const from = key(monday), to = today();
+    const from = monday(), to = today();
     return studyDone().filter((i) => i.done >= from && i.done <= to);
   };
   const minutesByDay = () => studyDone().reduce((days, i) => days.set(i.done, (days.get(i.done) || 0) + i.min), new Map());
@@ -131,7 +152,66 @@
   };
 
   /* ---------- views ---------- */
-  const ui = { tab: 'home', selected: today(), month: today().slice(0, 7), editing: false, planning: false, adding: false, kind: 'study', subject: NAMES[0], min: 45, time: '', draft: '', arrived: null, taking: false, notice: '', repo: '', syncError: '', connecting: false };
+  const ui = { tab: 'home', selected: today(), month: today().slice(0, 7), editing: false, planning: false, adding: false, kind: 'study', subject: NAMES[0], min: 45, time: '', draft: '', arrived: null, taking: false, notice: '', repo: '', syncError: '', connecting: false, changing: false, dropping: false, dating: false, dateKind: 'exam', dateName: '', dateDay: '' };
+
+  /* ---------- today's plan ---------- */
+  const daysTo = (k) => Math.round((fromKey(k) - fromKey(today())) / 864e5);
+  const skipped = () => (data.skip.date === today() ? data.skip.names : []);
+  const nextDate = (n, kind) => data.events.filter((e) => e.kind === kind && e.subject === n && !passed(e) && (kind === 'deadline' || e.date > today()))
+    .sort((a, b) => a.date.localeCompare(b.date))[0];
+  function suggest() {
+    const t = today(), start = monday();
+    const before = studyDone().filter((i) => i.done >= start && i.done < t);
+    const own = [...studyDone().filter((i) => i.done === t), ...data.items.filter((i) => i.type === 'study' && dueOn(i, t))];
+    let left = 0;
+    for (let k = t; k < shiftDay(start, 7); k = shiftDay(k, 1)) left += goalFor(k);
+    return Planner.today({
+      goal: goalFor(t), share: goalFor(t) / left,
+      covered: Object.fromEntries(NAMES.map((n) => [n, minutesOn(own, n)])),
+      subjects: NAMES.filter((n) => !skipped().includes(n)).map((n) => {
+        const exam = nextDate(n, 'exam'), deadline = nextDate(n, 'deadline');
+        return { n, target: data.targets[n] * 60, before: minutesOn(before, n), exam: exam ? daysTo(exam.date) : null, deadline: deadline ? Math.max(1, daysTo(deadline.date)) : null };
+      })
+    });
+  }
+  const inDays = (k) => { const d = daysTo(k); return d === 0 ? 'today' : d === 1 ? 'tomorrow' : `in ${d} days`; };
+  function reason(n) {
+    const exam = nextDate(n, 'exam'), deadline = nextDate(n, 'deadline');
+    if (exam && daysTo(exam.date) <= 14) return `exam ${inDays(exam.date)}`;
+    if (deadline && daysTo(deadline.date) <= 7) return `deadline ${inDays(deadline.date)}`;
+    const left = data.targets[n] * 60 - minutesOn(thisWeek(), n);
+    return left > 0 ? `${fmt(left)} left this week` : 'target met';
+  }
+  const startButton = (n, min, id = '') => (timer ? '' : Haptics.wrap(`<button class="start" data-act="start" data-id="${esc(id)}" data-n="${n}" data-min="${min}" aria-label="Start ${n}, ${fmt(min)}">Start</button>`));
+  const clock = (ms) => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600); return `${h ? `${h}:` : ''}${h ? pad(Math.floor(s / 60) % 60) : Math.floor(s / 60)}:${pad(s % 60)}`; };
+  const timerLine = () => (elapsed() >= timer.min * 60000 ? `${fmt(timer.min)} done, keep going or finish` : `${timer.since ? '' : 'Paused, '}${fmt(timer.min)} planned`);
+  const timerCard = () => `<div class="card timer"><div class="between"><span class="grow"><span class="name">${timer.subject}</span><span class="small block" id="timer-line">${timerLine()}</span></span>` +
+    `<span class="timer-now ${timer.since ? '' : 'paused'}" id="timer-now" role="timer">${clock(elapsed())}</span></div>` +
+    `<div class="timer-buttons"><button class="quiet" data-act="timer-drop">${ui.dropping ? 'Sure?' : 'Discard'}</button><button class="quiet" data-act="timer-pause">${timer.since ? 'Pause' : 'Resume'}</button>` +
+    `${Haptics.wrap(`<button class="primary" id="timer-finish" data-act="timer-finish" ${elapsed() < 60000 ? 'disabled' : ''}>Finish</button>`)}</div></div>`;
+
+  // Exam or deadline: on the calendar the day is already chosen, on the home screen it is asked for.
+  const dateFields = (withDay) => '<form data-form="date" class="stack">' +
+    `<div class="segmented" role="group" aria-label="Kind">${Object.entries(DATES).map(([id, label]) => `<button type="button" data-act="date-kind" data-id="${id}" aria-pressed="${id === ui.dateKind}">${label}</button>`).join('')}</div>` +
+    subjectChoices() +
+    `<input class="box" type="text" name="name" maxlength="120" placeholder="${ui.subject} ${ui.dateKind}" aria-label="Name, optional" autocomplete="off" data-field="dateName" value="${esc(ui.dateName)}">` +
+    (withDay ? `<label class="timefield"><span>Date</span><input type="date" name="day" required min="${today()}" data-field="dateDay" value="${esc(ui.dateDay)}"></label>` : '') +
+    Haptics.wrap(`<button class="primary">Add ${ui.dateKind}</button>`) + '</form>';
+
+  function planSection() {
+    const plan = suggest(), off = skipped(), t = today();
+    // the block being studied right now is on the timer, not in the list
+    if (timer && !timer.id) { const i = plan.findIndex((b) => b.n === timer.subject); if (i >= 0) plan.splice(i, 1); }
+    const met = sum(studyDone().filter((i) => i.done === t)) >= goalFor(t);
+    const rows = plan.map((b) => `<div class="row item">${tile(b.n)}<div class="grow"><div class="name">${b.n}</div><div class="small">${fmt(b.min)}, ${reason(b.n)}</div></div>` +
+      (ui.changing ? `<button class="text-btn" data-act="skip" data-id="${b.n}" aria-label="Skip ${b.n} today">Not today</button>` : startButton(b.n, b.min)) + '</div>').join('');
+    const empty = met ? 'Today\'s goal is met.' : off.length === NAMES.length ? 'Every subject is skipped today.' : timer ? 'This is the last session for today.' : 'Your own sessions already fill today\'s goal.';
+    return section('Today\'s plan', `<span class="head-right">${plan.length ? note(`${fmt(sum(plan))} left`) : ''}${plan.length || ui.changing ? `<button class="text-btn" data-act="change">${ui.changing ? 'Done' : 'Change'}</button>` : ''}</span>`) +
+      (timer ? timerCard() : '') +
+      `<div class="card">${rows || `<div class="row"><span class="note">${empty}</span></div>`}` +
+      (off.length && (ui.changing || !plan.length) ? `<button class="row plan-toggle" data-act="unskip"><span class="grow">Bring back ${off.join(', ')}</span></button>` : '') +
+      opener('dating', ui.dating, CAL, 'Add an exam or deadline') + (ui.dating ? dateFields(true) : '') + '</div>';
+  }
 
   function home() {
     const t = today();
@@ -161,6 +241,7 @@
       bar((todayMin / goal) * 100, 'day-bar') +
       `<div class="caption small"><span>${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</span><span>${todayMin === 0 ? `Goal ${fmt(goal)}` : toGo > 0 ? `${fmt(toGo)} to ${fmt(goal)}` : `${fmt(goal)} goal met`}</span></div>` +
       (streak || todayMin ? `<div class="caption small gains"><span>${streak ? `${streak} day streak` : ''}</span><span>${todayMin ? `${money(payFor(todayMin))} today` : ''}</span></div>` : '') +
+      planSection() +
       '<div class="columns"><div>' +
       section('This week', note(`${fmt(sum(week))} of ${NAMES.reduce((a, n) => a + data.targets[n], 0)}h`)) +
       `<div class="card">${subjectRows}</div></div><div id="todo">` +
@@ -179,10 +260,10 @@
     const dot = i.type === 'study' ? `<i class="dot" style="background:${SUBJECTS[i.subject].color}"></i>` : '';
     return `<div class="row item ${i.done ? 'done' : ''} ${ui.arrived === i.id ? 'arrive' : ''}">` +
       `<span class="slot">${Haptics.wrap(`<button class="check" role="checkbox" aria-checked="${!!i.done}" aria-label="${esc(i.name)}" data-act="toggle" data-id="${esc(i.id)}"><span>${svg(CHECK, 15, 3.2)}</span></button>`)}</span>` +
-      `<div class="grow"><div class="name">${esc(i.name)}</div>${line ? `<div class="small">${dot}${line}</div>` : ''}</div>${removeButton('item', i.id, i.name)}</div>`;
+      `<div class="grow"><div class="name">${esc(i.name)}</div>${line ? `<div class="small">${dot}${line}</div>` : ''}</div>${!ui.editing && i.type === 'study' && dueOn(i, today()) ? startButton(i.subject, i.min, i.id) : ''}${removeButton('item', i.id, i.name)}</div>`;
   }
   const eventRow = (e, over) => `<div class="row item event ${over ? 'done' : ''}"><span class="slot glyph">${svg(CAL, 20, 1.8)}</span>` +
-    `<div class="grow"><div class="name">${esc(e.name)}</div><div class="small">${e.time || 'All day'}</div></div>${removeButton('event', e.id, e.name)}</div>`;
+    `<div class="grow"><div class="name">${esc(e.name)}</div><div class="small">${e.kind ? `<i class="dot" style="background:${SUBJECTS[e.subject].color}"></i>${DATES[e.kind]}, ${e.subject}` : e.time || 'All day'}</div></div>${removeButton('event', e.id, e.name)}</div>`;
 
   // one timeline: all-day events first, then anything with a time in order, then the rest
   const timeline = (events, items, over) => [
@@ -192,9 +273,9 @@
   const editButton = () => `<button class="text-btn" data-act="edit">${ui.editing ? 'Done' : 'Edit'}</button>`;
   const composer = () => '<form data-form="task" class="composer"><span class="slot glyph">' + svg(PLUS, 20, 2) + '</span>' +
     `<input type="text" name="name" maxlength="120" required placeholder="New to-do" aria-label="New to-do" autocomplete="off" enterkeyhint="done" data-field="draft" value="${esc(ui.draft)}"><button class="text-btn add">Add</button></form>`;
-  const planFields = (timed) => '<div class="choices" role="group" aria-label="Subject">' +
-    NAMES.map((n) => `<button class="choice" data-act="plan-subject" data-id="${n}" aria-pressed="${n === ui.subject}" style="--c:${SUBJECTS[n].color}"><i></i><span>${n}</span></button>`).join('') +
-    '</div><div class="segmented" role="group" aria-label="Length">' +
+  const subjectChoices = () => '<div class="choices" role="group" aria-label="Subject">' +
+    NAMES.map((n) => `<button type="button" class="choice" data-act="plan-subject" data-id="${n}" aria-pressed="${n === ui.subject}" style="--c:${SUBJECTS[n].color}"><i></i><span>${n}</span></button>`).join('') + '</div>';
+  const planFields = (timed) => subjectChoices() + '<div class="segmented" role="group" aria-label="Length">' +
     PLAN_MINUTES.map((m) => `<button data-act="plan-min" data-id="${m}" aria-pressed="${m === ui.min}">${fmt(m)}</button>`).join('') + '</div>' +
     (timed ? `<label class="timefield"><span>Time, optional</span><input type="time" data-field="time" value="${esc(ui.time)}"></label>` : '') +
     Haptics.wrap('<button class="primary" data-act="plan-add">Add study session</button>');
@@ -245,14 +326,14 @@
 
     // a day in the past only takes events; study and to-dos are for today onwards
     const kind = past ? 'event' : ui.kind;
-    const fields = kind === 'study' ? `<div class="plan">${planFields(true)}</div>` : kind === 'todo' ? composer() :
+    const fields = kind === 'study' ? `<div class="plan">${planFields(true)}</div>` : kind === 'todo' ? composer() : kind === 'date' ? dateFields(false) :
       '<form data-form="event" class="event-form"><input type="time" name="time" aria-label="Time"><input type="text" name="name" maxlength="120" required placeholder="Event name" aria-label="Event name" autocomplete="off"><button class="text-btn">Add</button></form>';
     const tabsFor = past ? '' : '<div class="segmented kinds" role="group" aria-label="What to add">' +
-      [['study', 'Study'], ['event', 'Event'], ['todo', 'To-do']].map(([id, label]) => `<button data-act="kind" data-id="${id}" aria-pressed="${kind === id}">${label}</button>`).join('') + '</div>';
+      [['study', 'Study'], ['event', 'Event'], ['todo', 'To-do'], ['date', 'Exam']].map(([id, label]) => `<button data-act="kind" data-id="${id}" aria-pressed="${kind === id}">${label}</button>`).join('') + '</div>';
     const add = opener('add', ui.adding, PLUS, past ? 'Add an event' : 'Add to this day') + (ui.adding ? `<div class="adder">${tabsFor}${fields}</div>` : '');
 
     const coming = [
-      ...data.events.filter((e) => e.date > today()).map((e) => ({ date: e.date, time: e.time, name: e.name, what: 'Event', color: '' })),
+      ...data.events.filter((e) => e.date > today()).map((e) => ({ date: e.date, time: e.time, name: e.name, what: DATES[e.kind] || 'Event', color: e.kind ? SUBJECTS[e.subject].color : '' })),
       ...data.items.filter((i) => !i.done && i.date > today()).map((i) => ({ date: i.date, time: i.time, name: i.name, what: i.type === 'study' ? `${fmt(i.min)} study` : 'To-do', color: i.type === 'study' ? SUBJECTS[i.subject].color : '' }))
     ].sort((a, b) => a.date.localeCompare(b.date) || byTime(a, b)).slice(0, 8);
 
@@ -486,8 +567,8 @@
   const find = (id) => data.items.find((i) => i.id === id);
   const addDay = () => (ui.tab === 'calendar' ? ui.selected : today());
   // A ticked plan becomes the session itself, so its time is only counted once.
-  function logSession({ min, parts, latent }, planId) {
-    const t = today(), before = payFor(minutesByDay().get(t) || 0);
+  function logSession({ min, parts, latent = false, yesterday }, planId) {
+    const t = yesterday ? shiftDay(today(), -1) : today(), before = payFor(minutesByDay().get(t) || 0);
     const session = { type: 'study', name: parts.map((p) => p.s).join(' + '), subject: parts[0].s, min, parts, latent, done: t };
     const plan = planId && find(planId);
     if (plan) Object.assign(plan, session);
@@ -498,27 +579,68 @@
     commit();
     if (!plan) main.scrollTo(0, 0);
     const total = payFor(minutesByDay().get(t) || 0);
-    return { made: money(total - before), line: `${money(total)} today, ${money(pot())} in your pot`, week: sum(thisWeek()), streak: streaks().now };
+    return { made: money(total - before), line: `${money(total)} ${yesterday ? 'yesterday' : 'today'}, ${money(pot())} in your pot`, week: sum(thisWeek()), streak: streaks().now };
   }
-  function openLog(el, plan) {
-    const r = el.getBoundingClientRect();
+  const middle = (el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; };
+  function openLog(el, plan, options = {}) {
     LogSheet.open({
       subjects: SUBJECTS, last: plan ? { min: plan.min, picked: [plan.subject] } : data.last,
-      origin: { x: r.x + r.width / 2, y: r.y + r.height / 2 },
-      onLog: (session) => logSession(session, plan && plan.id),
+      origin: middle(el), ...options,
+      onLog: (session) => { if (options.timed) setTimer(null); return logSession(session, plan && plan.id); },
       onClose: () => { render(); if (el.isConnected) el.focus({ preventScroll: true }); }
     });
   }
+  // The timer logs itself, unless it clearly ran on by mistake or past midnight: then you check it.
+  function finishTimer(el) {
+    ui.dropping = false;
+    const { subject, min, id, day } = timer, spent = Math.floor(elapsed() / 60000);
+    if (spent < 1) return;
+    const forgotten = spent > min + 60;
+    if (forgotten || day !== today()) {
+      openLog(el, { id, subject, min: Math.min(779, forgotten ? min : spent) }, {
+        timed: true, yesterday: day === shiftDay(today(), -1),
+        note: `The timer ran for ${fmt(spent)}. Check the time and the day.`
+      });
+      return;
+    }
+    const origin = middle(el), parts = [{ s: subject, m: spent }];
+    setTimer(null);
+    LogSheet.finish({ parts, min: spent, origin, result: logSession({ min: spent, parts }, id), onClose: render });
+  }
   const actions = {
+    start: (id, el) => {
+      if (timer) return;
+      setTimer({ subject: el.dataset.n, min: Number(el.dataset.min), id, day: today(), since: Date.now(), banked: 0 });
+      ui.tab = 'home';
+      ui.changing = false;
+      render();
+      main.scrollTo(0, 0);
+    },
+    'timer-pause': () => { ui.dropping = false; setTimer({ ...timer, banked: elapsed(), since: timer.since ? 0 : Date.now() }); render(); },
+    // time already studied takes a second tap to throw away
+    'timer-drop': () => {
+      if (elapsed() < 60000 || ui.dropping) { ui.dropping = false; setTimer(null); } else ui.dropping = true;
+      render();
+    },
+    'timer-finish': (id, el) => finishTimer(el),
+    change: () => { ui.changing = !ui.changing; render(); },
+    skip: (n) => { data.skip = { date: today(), names: [...skipped(), n] }; commit(); },
+    unskip: () => { data.skip = { date: '', names: [] }; ui.changing = false; commit(); },
+    dating: () => {
+      ui.dating = !ui.dating;
+      render();
+      if (ui.dating) main.querySelector('[data-form=date]').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    },
+    'date-kind': (id) => { ui.dateKind = id; render(); },
     plus: (id, el) => openLog(el, null),
-    tab: (id) => { ui.tab = id; ui.editing = false; ui.taking = false; ui.notice = ''; ui.adding = false; ui.planning = false; if (id === 'calendar') { ui.selected = today(); ui.month = today().slice(0, 7); } render(); main.scrollTo(0, 0); },
+    tab: (id) => { ui.tab = id; ui.editing = false; ui.taking = false; ui.notice = ''; ui.adding = false; ui.planning = false; ui.changing = false; ui.dropping = false; ui.dating = false; if (id === 'calendar') { ui.selected = today(); ui.month = today().slice(0, 7); } render(); main.scrollTo(0, 0); },
     jump: () => document.getElementById('todo').scrollIntoView({ behavior: 'smooth' }),
     edit: () => { ui.editing = !ui.editing; render(); },
     toggle: (id, el) => {
       const i = find(id);
       if (!i || el.classList.contains('popping')) return;
       // ticking a planned study session asks how long it really took
-      if (!i.done && i.type === 'study') { openLog(el, i); return; }
+      if (!i.done && i.type === 'study') { if (timer && timer.id === id && elapsed() >= 60000) finishTimer(el); else openLog(el, i, { timed: !!timer && timer.id === id }); return; }
       const flip = () => {
         const i = find(id);
         if (!i) return;
@@ -627,6 +749,15 @@
         .then(() => { ui.connecting = false; render(); });
       return;
     }
+    if (kind === 'date') {
+      const label = DATES[ui.dateKind], date = ui.tab === 'calendar' ? ui.selected : String(f.get('day'));
+      if (!isDate(date)) return;
+      data.events.push({ id: uid(), date, time: '', name: name || `${ui.subject} ${label.toLowerCase()}`, kind: ui.dateKind, subject: ui.subject });
+      ui.dateName = ui.dateDay = '';
+      ui.dating = ui.adding = false;
+      commit();
+      return;
+    }
     if (!name) {
       return;
     } else if (kind === 'task') {
@@ -641,7 +772,7 @@
     commit();
   });
 
-  document.addEventListener('input', (e) => { const f = e.target.dataset.field; if (f === 'draft' || f === 'time' || f === 'repo') ui[f] = e.target.value; });
+  document.addEventListener('input', (e) => { const f = e.target.dataset.field; if (['draft', 'time', 'repo', 'dateName', 'dateDay'].includes(f)) ui[f] = e.target.value; });
 
   document.addEventListener('change', async (e) => {
     const field = e.target.dataset.field;
@@ -658,8 +789,17 @@
 
   // Keep the date and passed events current without wiping something being typed.
   const refresh = () => { if (!document.activeElement || !document.activeElement.matches('input,select')) render(); };
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { data = load(); saved = copy(data); refresh(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { data = load(); saved = copy(data); timer = loadTimer(); refresh(); } });
   setInterval(refresh, 60000);
+  // only the running clock changes every second
+  setInterval(() => {
+    const now = document.getElementById('timer-now');
+    if (!timer || !timer.since || !now) return;
+    const line = timerLine(), label = document.getElementById('timer-line');
+    now.textContent = clock(elapsed());
+    if (label.textContent !== line) { label.textContent = line; Haptics.play('thud'); }
+    document.getElementById('timer-finish').disabled = elapsed() < 60000;
+  }, 1000);
 
   render();
   Sync.start({ get: () => data, clean, set: (next) => { data = next; write(); }, changed: refresh });
