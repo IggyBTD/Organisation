@@ -4,10 +4,10 @@
   const SUBJECTS = {
     Maths: { color: '#7d97cc', d: 'M18 7V5H6l7 7-7 7h12v-2' },
     Physics: { color: '#a98bc6', d: 'M3 12a9 3.6 0 1 0 18 0a9 3.6 0 1 0-18 0M7.5 4.2a9 3.6 60 1 0 9 15.6a9 3.6 60 1 0-9-15.6M16.5 4.2a9 3.6 120 1 0-9 15.6a9 3.6 120 1 0 9-15.6M12 11.5v1' },
-    Spanish: { color: '#d27d6b', d: 'M4 5h16v11h-9l-5 4v-4H4z' },
-    Economics: { color: '#93b56d', d: 'M4 17l6-6 4 4 6-7M14 8h6v6' },
     'Computer Science': { color: '#6fb3b0', d: 'M8 7l-5 5 5 5M16 7l5 5-5 5' },
-    English: { color: '#cf85a5', d: 'M12 7C9.5 5 6.5 5 4 6v13c2.5-1 5.5-1 8 1 2.5-2 5.5-2 8-1V6c-2.5-1-5.5-1-8 1v12' }
+    Economics: { color: '#93b56d', d: 'M4 17l6-6 4 4 6-7M14 8h6v6' },
+    English: { color: '#cf85a5', d: 'M12 7C9.5 5 6.5 5 4 6v13c2.5-1 5.5-1 8 1 2.5-2 5.5-2 8-1V6c-2.5-1-5.5-1-8 1v12' },
+    Spanish: { color: '#d27d6b', d: 'M4 5h16v11h-9l-5 4v-4H4z' }
   };
   const NAMES = Object.keys(SUBJECTS);
   const TABS = [
@@ -89,13 +89,13 @@
   };
 
   /* ---------- views ---------- */
-  const ui = { tab: 'home', selected: today(), month: today().slice(0, 7), editing: false, subject: NAMES[0], min: 45 };
+  const ui = { tab: 'home', selected: today(), month: today().slice(0, 7), editing: false, planning: false, subject: NAMES[0], min: 45, draft: '', arrived: null };
 
   function home() {
     const t = today();
     const todayMin = sum(studyDone().filter((i) => i.done === t));
     const week = thisWeek();
-    const subjects = NAMES.map((n) => ({ n, min: minutesOn(week, n) })).sort((a, b) => b.min - a.min);
+    const subjects = NAMES.map((n) => ({ n, min: minutesOn(week, n) }));
     const events = eventsOn(t);
     const items = data.items.filter((i) => !i.done || i.done === t);
     const open = items.filter((i) => !i.done);
@@ -111,14 +111,7 @@
         `${bar((min / target) * 100, 'sub-bar')}</div></div>`;
     }).join('');
 
-    const remove = (kind, id, name) => (ui.editing ? `<button class="icon-btn" data-act="remove-${kind}" data-id="${esc(id)}" aria-label="Remove ${esc(name)}">${svg(CROSS, 16)}</button>` : '');
-    const itemRow = (i) => `<div class="row ${i.done ? 'done' : ''}">` +
-      `<button class="check" role="checkbox" aria-checked="${!!i.done}" aria-label="${esc(i.name)}" data-act="toggle" data-id="${esc(i.id)}"><span>${svg(CHECK, 14, 3)}</span></button>` +
-      `<div class="grow"><div class="name">${esc(i.name)}</div><div class="small">${i.type !== 'study' ? 'To-do' : (i.parts && i.parts.length > 1 ? i.parts.map((p) => `${p.s} ${fmt(p.m)}`).join(', ') : `Study block, ${fmt(i.min)}`) + (i.latent ? ', Latent' : '')}</div></div>` +
-      (i.type === 'study' && i.done && !ui.editing ? `<button class="pill" data-act="mark" data-id="${esc(i.id)}" aria-pressed="${i.marked}" aria-label="${i.marked ? 'Marked, remove reward' : 'Mark for reward'}"><span>${i.marked ? `+€${eur(i.min)}` : 'Mark'}</span></button>` : '') +
-      remove('item', i.id, i.name) + '</div>';
-    const eventRow = (e) => `<div class="row event ${passed(e) ? 'done' : ''}"><span class="time">${e.time || 'Today'}</span><div class="grow"><div class="name">${esc(e.name)}</div></div>${remove('event', e.id, e.name)}</div>`;
-    const list = events.map(eventRow).join('') + open.map(itemRow).join('') + done.map(itemRow).join('');
+    const todo = todoList(items, events);
 
     return `<div class="hero"><h1 class="big" aria-label="Studied today: ${fmt(todayMin)}">${Math.floor(todayMin / 60)}h ${todayMin % 60}m</h1>` +
       `<button class="count" data-act="jump"><b>${finished}/${total}</b><span class="small">tasks &amp; events</span></button></div>` +
@@ -127,13 +120,52 @@
       '<div class="columns"><div>' +
       section('This week', note(`${fmt(sum(week))} of ${NAMES.reduce((a, n) => a + data.targets[n], 0)}h`)) +
       `<div class="card">${subjectRows}</div></div><div id="todo">` +
-      section('To do', total ? `<button class="text-btn" data-act="edit">${ui.editing ? 'Done' : 'Edit'}</button>` : '') +
-      `<div class="card">${list || '<div class="row"><span class="note">Nothing yet. Add a study block or a to-do.</span></div>'}` +
-      `<form data-form="block"><select class="subject" name="subject" aria-label="Subject">${NAMES.map((n) => `<option ${n === ui.subject ? 'selected' : ''}>${n}</option>`).join('')}</select>` +
-      `<select name="min" aria-label="Minutes">${[15, 25, 30, 45, 60, 75, 90, 120, 150, 180].map((m) => `<option value="${m}" ${m === ui.min ? 'selected' : ''}>${fmt(m)}</option>`).join('')}</select>` +
-      '<button class="text-btn">Add block</button></form>' +
-      '<form data-form="task"><input type="text" name="name" maxlength="120" required placeholder="Add a to-do" aria-label="New to-do" autocomplete="off"><button class="text-btn">Add</button></form>' +
-      '</div></div></div>';
+      todo + '</div></div>';
+  }
+
+  /* ---------- to do ---------- */
+  const PLAN_MINUTES = [25, 45, 60, 90, 120];
+  const CAL = 'M5 5h14v15H5zM5 10h14M9 3v4M15 3v4';
+  const EURO_MIN = 25;
+
+  function todoList(items, events) {
+    const open = items.filter((i) => !i.done), done = items.filter((i) => i.done);
+    const ahead = events.filter((e) => !passed(e)), gone = events.filter(passed);
+    const left = open.length + ahead.length;
+
+    const remove = (kind, id, name) => (ui.editing ? `<button class="icon-btn remove" data-act="remove-${kind}" data-id="${esc(id)}" aria-label="Remove ${esc(name)}">${svg(CROSS, 16)}</button>` : '');
+    const detail = (i) => {
+      if (i.type !== 'study') return '';
+      const what = i.parts && i.parts.length > 1 ? i.parts.map((p) => `${p.s} ${fmt(p.m)}`).join(', ') : `${fmt(i.min)} study`;
+      return `<div class="small"><i class="dot" style="background:${SUBJECTS[i.subject].color}"></i>${what}${i.latent ? ', Latent' : ''}</div>`;
+    };
+    const reward = (i) => {
+      if (i.type !== 'study' || !i.done || ui.editing || i.min < EURO_MIN) return '';
+      return `<button class="pill" data-act="mark" data-id="${esc(i.id)}" aria-pressed="${i.marked}" aria-label="${i.marked ? `€${eur(i.min)} claimed, undo` : 'Claim reward'}"><span>${i.marked ? `+€${eur(i.min)}` : `Claim €${eur(i.min)}`}</span></button>`;
+    };
+    const itemRow = (i) => `<div class="row item ${i.done ? 'done' : ''} ${ui.arrived === i.id ? 'arrive' : ''}">` +
+      `<span class="slot">${Haptics.wrap(`<button class="check" role="checkbox" aria-checked="${!!i.done}" aria-label="${esc(i.name)}" data-act="toggle" data-id="${esc(i.id)}"><span>${svg(CHECK, 15, 3.2)}</span></button>`)}</span>` +
+      `<div class="grow"><div class="name">${esc(i.name)}</div>${detail(i)}</div>${reward(i)}${remove('item', i.id, i.name)}</div>`;
+    const eventRow = (e, over) => `<div class="row item event ${over ? 'done' : ''}"><span class="slot glyph">${svg(CAL, 20, 1.8)}</span>` +
+      `<div class="grow"><div class="name">${esc(e.name)}</div><div class="small">${e.time || 'All day'}</div></div>${remove('event', e.id, e.name)}</div>`;
+
+    const openRows = ahead.map((e) => eventRow(e, false)).join('') + open.map(itemRow).join('');
+    const doneRows = done.map(itemRow).join('') + gone.map((e) => eventRow(e, true)).join('');
+    const cleared = !left && doneRows ? '<div class="row"><span class="note">All done for today.</span></div>' : '';
+
+    const composer = '<form data-form="task" class="composer"><span class="slot glyph">' + svg(PLUS, 20, 2) + '</span>' +
+      `<input type="text" name="name" maxlength="120" required placeholder="New to-do" aria-label="New to-do" autocomplete="off" enterkeyhint="done" data-field="draft" value="${esc(ui.draft)}"><button class="text-btn add">Add</button></form>`;
+    const planner = `<button class="row plan-toggle" data-act="plan" aria-expanded="${ui.planning}"><span class="slot glyph">${svg('M12 7v5l3 2M12 3a9 9 0 110 18 9 9 0 010-18z', 20, 1.8)}</span><span class="grow">Plan a study block</span>` +
+      `<span class="chevron">${svg('M7 10l5 5 5-5', 18, 2)}</span></button>` +
+      (ui.planning ? '<div class="plan"><div class="choices" role="group" aria-label="Subject">' +
+        NAMES.map((n) => `<button class="choice" data-act="plan-subject" data-id="${n}" aria-pressed="${n === ui.subject}" style="--c:${SUBJECTS[n].color}"><i></i><span>${n}</span></button>`).join('') +
+        '</div><div class="segmented" role="group" aria-label="Length">' +
+        PLAN_MINUTES.map((m) => `<button data-act="plan-min" data-id="${m}" aria-pressed="${m === ui.min}">${fmt(m)}</button>`).join('') +
+        `</div>${Haptics.wrap('<button class="primary" data-act="plan-add">Add block</button>')}</div>` : '');
+
+    return section('To do', `<span class="head-right">${left ? note(`${left} left`) : ''}${items.length + events.length ? `<button class="text-btn" data-act="edit">${ui.editing ? 'Done' : 'Edit'}</button>` : ''}</span>`) +
+      `<div class="card">${openRows || cleared}${composer}${planner}</div>` +
+      (doneRows ? section('Done', note(String(done.length + gone.length))) + `<div class="card finished">${doneRows}</div>` : '');
   }
 
   function calendar() {
@@ -158,8 +190,8 @@
 
   function allTime() {
     const done = studyDone();
-    const totals = NAMES.map((n) => ({ n, min: minutesOn(done, n) })).sort((a, b) => b.min - a.min);
-    const top = totals[0].min || 1;
+    const totals = NAMES.map((n) => ({ n, min: minutesOn(done, n) }));
+    const top = Math.max(1, ...totals.map((t) => t.min));
     const all = sum(done);
     return `<h1 class="big">${Math.floor(all / 60)}h ${all % 60}m</h1><div class="small" style="margin-top:8px">studied in total</div>` +
       section('By subject') + `<div class="card">${totals.map(({ n, min }) =>
@@ -353,7 +385,35 @@
     tab: (id) => { ui.tab = id; ui.editing = false; if (id === 'calendar') { ui.selected = today(); ui.month = today().slice(0, 7); } render(); main.scrollTo(0, 0); },
     jump: () => document.getElementById('todo').scrollIntoView({ behavior: 'smooth' }),
     edit: () => { ui.editing = !ui.editing; render(); },
-    toggle: (id) => { const i = find(id); if (!i) return; i.done = i.done ? null : today(); if (!i.done) i.marked = false; commit(); },
+    toggle: (id, el) => {
+      const i = find(id);
+      if (!i || el.classList.contains('popping')) return;
+      const flip = () => {
+        i.done = i.done ? null : today();
+        if (!i.done) i.marked = false;
+        ui.arrived = i.id;
+        commit();
+        ui.arrived = null;
+      };
+      if (i.done || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { flip(); return; }
+      // let the tick land before the row moves down to Done
+      el.classList.add('popping');
+      el.setAttribute('aria-checked', 'true');
+      setTimeout(flip, 420);
+    },
+    plan: () => {
+      ui.planning = !ui.planning;
+      render();
+      // bring the whole planner above the tab bar
+      if (ui.planning) main.querySelector('.plan').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    },
+    'plan-subject': (id) => { ui.subject = id; render(); },
+    'plan-min': (id) => { ui.min = Number(id); render(); },
+    'plan-add': () => {
+      data.items.push({ id: uid(), type: 'study', name: ui.subject, subject: ui.subject, min: ui.min, done: null, marked: false });
+      ui.planning = false;
+      commit();
+    },
     mark: (id) => { const i = find(id); if (!i) return; i.marked = !i.marked; commit(); },
     'remove-item': (id) => { data.items = data.items.filter((i) => i.id !== id); commit(); },
     'remove-event': (id) => { data.events = data.events.filter((e) => e.id !== id); commit(); },
@@ -390,18 +450,21 @@
     e.preventDefault();
     const form = e.target, f = new FormData(form), kind = form.dataset.form;
     const name = String(f.get('name') || '').trim();
-    if (kind === 'block') {
-      ui.subject = f.get('subject'); ui.min = Number(f.get('min'));
-      data.items.push({ id: uid(), type: 'study', name: ui.subject, subject: ui.subject, min: ui.min, done: null, marked: false });
-    } else if (!name) {
+    if (!name) {
       return;
     } else if (kind === 'task') {
       data.items.push({ id: uid(), type: 'task', name, subject: NAMES[0], min: 0, done: null, marked: false });
+      ui.draft = '';
+      commit();
+      main.querySelector('[data-field=draft]').focus({ preventScroll: true });
+      return;
     } else {
       data.events.push({ id: uid(), date: ui.selected, time: String(f.get('time') || ''), name });
     }
     commit();
   });
+
+  document.addEventListener('input', (e) => { if (e.target.dataset.field === 'draft') ui.draft = e.target.value; });
 
   document.addEventListener('change', async (e) => {
     const field = e.target.dataset.field;

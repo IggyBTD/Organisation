@@ -29,7 +29,7 @@ h2{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em}
 .small{font-size:13px;color:var(--mute)}
 .card{background:var(--card);border-radius:18px;padding:0 16px}
 .row{display:flex;align-items:center;gap:12px;min-height:56px}
-.row+.row,.row+form,form+form{border-top:1px solid var(--line)}
+.row+.row,.row+form,form+form,form+.row{border-top:1px solid var(--line)}
 .grow{flex:1;min-width:0;overflow-wrap:anywhere}
 .name{font-size:16px;font-weight:500}
 .between{display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -47,12 +47,40 @@ h2{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em}
 .met{display:flex;align-items:center;gap:4px;color:var(--gold);font-weight:600}
 
 .tile{flex:none;width:30px;height:30px;border-radius:9px;color:var(--bg);display:flex;align-items:center;justify-content:center}
-.check{flex:none;width:44px;height:44px;margin-left:-11px;margin-right:-7px;display:flex;align-items:center;justify-content:center}
-.check span{width:22px;height:22px;border-radius:50%;border:1.5px solid var(--mute);display:flex;align-items:center;justify-content:center;color:transparent}
-.check[aria-checked=true] span{background:var(--ink);border-color:var(--ink);color:var(--bg)}
-.time{flex:none;width:38px;font-size:13px;font-weight:500;color:var(--mute)}
-.done .name{color:var(--mute);text-decoration:line-through}
-.done.event .name{text-decoration:none}
+/* to do: one left column for every kind of row, and a gold tick for done */
+.slot{flex:none;width:44px;height:44px;margin-left:-11px;margin-right:-7px;display:flex;align-items:center;justify-content:center}
+.slot .hx{width:100%;height:100%}
+.glyph{color:var(--mute)}
+.item{min-height:64px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.check{width:44px;height:44px;display:flex;align-items:center;justify-content:center}
+.check span{width:26px;height:26px;border-radius:50%;border:2px solid #5c5c63;display:flex;align-items:center;justify-content:center;color:transparent;transition:background-color .15s,border-color .15s,color .15s}
+.check:active span,.hx:active .check span{transform:scale(.86)}
+.check[aria-checked=true] span{background:var(--gold);border-color:var(--gold);color:#000}
+.check.popping span{animation:pop .42s cubic-bezier(.3,1.8,.5,1)}
+.check.popping path{stroke-dasharray:24;animation:draw .3s .08s ease-out both}
+@keyframes pop{35%{transform:scale(1.35)}}
+@keyframes draw{from{stroke-dashoffset:24}to{stroke-dashoffset:0}}
+.finished{background:transparent;box-shadow:inset 0 0 0 1px var(--line)}
+.finished .name{color:var(--mute)}
+.finished .glyph{color:var(--gold)}
+.finished .dot{opacity:.6}
+.arrive{animation:arrive .35s cubic-bezier(.3,1.4,.5,1)}
+@keyframes arrive{from{opacity:0;translate:0 -8px}}
+.head-right{display:flex;align-items:center;gap:12px}
+.composer{gap:12px}
+.composer input{flex:1;min-width:0}
+.composer input:placeholder-shown+.add{visibility:hidden}
+.composer .add{color:var(--gold)}
+.plan-toggle{width:100%;text-align:left;font-size:16px;color:var(--mute)}
+.chevron{display:flex;transition:rotate .2s}
+[aria-expanded=true] .chevron{rotate:180deg}
+.plan{display:flex;flex-direction:column;gap:10px;padding:2px 0 14px}
+.plan{scroll-margin-bottom:120px}
+.plan .choice{background:var(--raise);padding:0 10px}
+.segmented{display:flex;gap:2px;padding:3px;border-radius:12px;background:var(--raise)}
+.segmented button{flex:1;min-height:40px;border-radius:9px;font-size:14px;font-weight:600;color:var(--mute);transition:background-color .15s,color .15s}
+.segmented button[aria-pressed=true]{background:#3a3a40;color:var(--ink)}
 .text-btn{min-height:44px;min-width:44px;font-size:15px;font-weight:600}
 .pill{min-height:44px;display:flex;align-items:center}
 .pill span{background:var(--raise);border-radius:20px;padding:4px 12px;font-size:13px;font-weight:600}
@@ -62,8 +90,6 @@ h2{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em}
 form{display:flex;align-items:center;gap:8px;min-height:60px}
 form input[type=text]{flex:1;min-width:0}
 input[type=time]{flex:none;width:112px;border-radius:12px;background:var(--raise);padding:0 8px}
-select{-webkit-appearance:none;appearance:none;border-radius:12px;background:var(--raise);padding:0 12px;text-overflow:ellipsis}
-select.subject{flex:1;min-width:0}
 
 .month{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
 .month h1{margin:0;font-size:28px}
@@ -134,7 +160,7 @@ select.subject{flex:1;min-width:0}
 @media (min-height:780px){.sheet-body>.wheels{--item:48px}.num{font-size:34px}}
 .choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .choices .hx{display:grid;min-width:0}
-.choice{min-width:0;display:flex;align-items:center;gap:9px;min-height:48px;padding:0 12px;border-radius:12px;background:var(--card);font-size:14px;font-weight:600;color:var(--mute);text-align:left;white-space:nowrap;transition:background-color .15s,color .15s,box-shadow .15s,transform .3s cubic-bezier(.3,1.8,.5,1)}
+.choice{min-width:0;display:flex;align-items:center;gap:9px;min-height:48px;padding:0 12px;border-radius:12px;background:var(--card);font-size:14px;font-weight:600;color:var(--mute);text-align:left;line-height:1.2;transition:background-color .15s,color .15s,box-shadow .15s,transform .3s cubic-bezier(.3,1.8,.5,1)}
 .choice i{width:10px;height:10px;border-radius:50%;flex:none;background:var(--c)}
 .choice span{flex:1}
 .choice .tick{flex:none;color:var(--gold);opacity:0}
