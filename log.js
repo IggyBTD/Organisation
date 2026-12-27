@@ -1,5 +1,5 @@
 'use strict';
-// The log screen (three wheels, subject split) and the "session logged" screen.
+// The log screen (hour and minute wheels, subject split) and the "session logged" screen.
 const LogSheet = (() => {
   const fmt = (m) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`);
   const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -10,10 +10,10 @@ const LogSheet = (() => {
     if (root) return;
     const names = Object.keys(subjects);
     const state = {
-      h: Math.floor(last.min / 60), tens: Math.floor((last.min % 60) / 10), ones: last.min % 10,
+      h: Math.floor(last.min / 60), m: last.min % 60,
       picked: names.filter((n) => last.picked.includes(n)), w: {}, latent: false
     };
-    const total = () => state.h * 60 + state.tens * 10 + state.ones;
+    const total = () => state.h * 60 + state.m;
     const even = () => { state.picked.forEach((n) => { state.w[n] = 1 / state.picked.length; }); };
     even();
 
@@ -36,18 +36,20 @@ const LogSheet = (() => {
     root.setAttribute('aria-label', 'Log a study session');
     root.style.setProperty('--ox', `${origin.x}px`);
     root.style.setProperty('--oy', `${origin.y}px`);
+    const check = '<svg class="tick" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>';
     root.innerHTML =
-      '<div class="sheet-body"><header>' +
-      Haptics.wrap('<button class="round" data-s="close" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>') +
-      '<h2>Log session</h2><span class="spacer"></span></header>' +
-      `<div class="wheels"><div class="band"></div>${wheel('h', 13, 'Hours', space)}<span class="unit">h</span>` +
-      `${wheel('tens', 6, 'Minutes, tens', space)}${wheel('ones', 10, 'Minutes, ones', space)}<span class="unit">m</span></div>` +
-      `<div class="chips" role="group" aria-label="Subjects">${names.map((n) => Haptics.wrap(`<button class="chip" data-s="subject" data-n="${n}"><i style="background:${subjects[n].color}"></i>${n}</button>`)).join('')}</div>` +
+      '<header>' + Haptics.wrap('<button class="cancel" data-s="close">Cancel</button>') +
+      '<h2>Log Session</h2><span></span></header>' +
+      '<div class="sheet-body">' +
+      `<div class="wheels"><div class="picker"><div class="band"></div>${wheel('h', 13, 'Hours', space)}<span class="unit" id="hunit">hours</span>` +
+      `${wheel('m', 60, 'Minutes', space)}<span class="unit">min</span></div></div>` +
+      `<div class="choices" role="group" aria-label="Subjects">${names.map((n) => Haptics.wrap(`<button class="choice" data-s="subject" data-n="${n}" style="--c:${subjects[n].color}"><i></i><span>${n}</span>${check}</button>`)).join('')}</div>` +
       '<div class="split"></div></div><div class="sheet-foot">' +
-      Haptics.wrap('<button class="latent" data-s="latent" aria-pressed="false">Tie to Latent session</button>') +
+      '<label class="option"><span>Tie to Latent session</span><input id="latent" type="checkbox" switch></label>' +
       Haptics.wrap('<button class="primary" data-s="log" data-gap="130">Log session</button>') +
       '</div>';
     document.body.appendChild(root);
+    if ('switch' in root.querySelector('#latent')) root.querySelector('#latent').classList.add('native');
     document.getElementById('main').inert = true;
     document.getElementById('nav').inert = true;
 
@@ -102,11 +104,10 @@ const LogSheet = (() => {
     }
     function buildSplit() {
       const p = state.picked;
-      if (!p.length) { splitBox.innerHTML = '<p class="hint">Pick at least one subject.</p>'; return; }
+      if (!p.length) { splitBox.innerHTML = '<div class="track"><div class="segs"></div></div><div class="legend"><span>No subject yet</span></div>'; return; }
       splitBox.innerHTML = `<div class="track"><div class="segs">${p.map((n) => `<span class="seg" style="background:${subjects[n].color}"></span>`).join('')}</div>` +
         p.slice(1).map((n, i) => `<span class="handle" data-k="${i}" role="slider" tabindex="0" aria-label="Divide ${p[i]} and ${n}" aria-valuemin="0"></span>`).join('') + '</div>' +
-        `<div class="legend">${p.map((n) => `<span><i style="background:${subjects[n].color}"></i>${n} <b></b></span>`).join('')}</div>` +
-        (p.length > 1 ? '<p class="hint">Drag the circles to set each share.</p>' : '');
+        `<div class="legend">${p.map((n) => `<span>${n} <b></b></span>`).join('')}</div>`;
       paintSplit();
     }
     // Moves the divider after subject k to a fraction of the whole line.
@@ -143,7 +144,9 @@ const LogSheet = (() => {
 
     function refresh() {
       logButton.disabled = !total() || !state.picked.length;
-      root.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', state.picked.includes(c.dataset.n)));
+      q('#hunit').textContent = state.h === 1 ? 'hour' : 'hours';
+      logButton.textContent = !state.picked.length ? 'Choose a subject' : !total() ? 'Set a time' : `Log ${fmt(total())}`;
+      root.querySelectorAll('.choice').forEach((c) => c.setAttribute('aria-pressed', state.picked.includes(c.dataset.n)));
       paintSplit();
     }
 
@@ -206,7 +209,6 @@ const LogSheet = (() => {
       if (!b) return;
       const s = b.dataset.s;
       if (s === 'close') close();
-      if (s === 'latent') { state.latent = !state.latent; b.setAttribute('aria-pressed', state.latent); }
       if (s === 'subject') {
         const n = b.dataset.n;
         state.picked = names.filter((x) => (x === n ? !state.picked.includes(n) : state.picked.includes(x)));
@@ -221,12 +223,14 @@ const LogSheet = (() => {
       }
     });
     root.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+    q('#latent').addEventListener('change', (e) => { state.latent = e.target.checked; Haptics.play('double', { gap: 95 }); });
 
     buildSplit();
     refresh();
     void root.offsetWidth;
     root.classList.add('open');
-    q('[data-s=close]').focus({ preventScroll: true });
+    root.tabIndex = -1;
+    root.focus({ preventScroll: true });
   }
 
   return { open };

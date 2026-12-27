@@ -1,5 +1,5 @@
 // Network first so updates show up, cached copy when offline.
-const CACHE = 'organisation-v3';
+const CACHE = 'organisation-v4';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'haptics.js', 'log.js', 'fonts/serif-400.woff2', 'manifest.webmanifest',
   'fonts/plex-400.woff2', 'fonts/plex-500.woff2', 'fonts/plex-600.woff2', 'fonts/plex-700.woff2',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
