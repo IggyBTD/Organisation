@@ -1,0 +1,269 @@
+'use strict';
+(() => {
+  const KEY = 'organisation.v1';
+  const SUBJECTS = {
+    Maths: { color: '#0a64c9', d: 'M18 7V5H6l7 7-7 7h12v-2' },
+    Physics: { color: '#7b3fa8', d: 'M3 12a9 3.6 0 1 0 18 0a9 3.6 0 1 0-18 0M7.5 4.2a9 3.6 60 1 0 9 15.6a9 3.6 60 1 0-9-15.6M16.5 4.2a9 3.6 120 1 0-9 15.6a9 3.6 120 1 0 9-15.6M12 11.5v1' },
+    Spanish: { color: '#b3362c', d: 'M4 5h16v11h-9l-5 4v-4H4z' },
+    Economics: { color: '#146c7e', d: 'M4 17l6-6 4 4 6-7M14 8h6v6' },
+    'Computer Science': { color: '#4745a8', d: 'M8 7l-5 5 5 5M16 7l5 5-5 5' },
+    English: { color: '#96285a', d: 'M12 7C9.5 5 6.5 5 4 6v13c2.5-1 5.5-1 8 1 2.5-2 5.5-2 8-1V6c-2.5-1-5.5-1-8 1v12' }
+  };
+  const NAMES = Object.keys(SUBJECTS);
+  const TABS = [
+    ['home', 'Home', 'M12 3l10 9h-3v9h-5v-6h-4v6H5v-9H2z'],
+    ['calendar', 'Calendar', 'M7 2h2v2h6V2h2v2h4v5H3V4h4zM3 10h18v11H3z'],
+    ['all', 'All time', 'M3 13h5v8H3zM9.5 3h5v18h-5zM16 9h5v12h-5z'],
+    ['profile', 'Profile', 'M12 3a4.5 4.5 0 110 9 4.5 4.5 0 010-9zM4 21c0-4.4 3.6-7 8-7s8 2.6 8 7z']
+  ];
+
+  /* ---------- data ---------- */
+  const fresh = () => ({
+    v: 1, name: '', goalMin: 180, vaultStart: 0,
+    targets: { Maths: 10, Physics: 7, Spanish: 1, Economics: 3, 'Computer Science': 3, English: 2 },
+    items: [], events: []
+  });
+  const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+  const num = (v, fallback) => (Number.isFinite(v) && v >= 0 ? v : fallback);
+  // Accepts only the shape this app writes, for both storage and imported backups.
+  function clean(raw) {
+    const d = fresh();
+    if (!raw || raw.v !== 1 || !Array.isArray(raw.items) || !Array.isArray(raw.events)) return null;
+    d.name = String(raw.name || '').slice(0, 40);
+    d.goalMin = num(raw.goalMin, 180) || 180;
+    d.vaultStart = num(raw.vaultStart, 0);
+    NAMES.forEach((n) => { d.targets[n] = num(raw.targets && raw.targets[n], d.targets[n]) || d.targets[n]; });
+    d.items = raw.items.filter((i) => i && (i.type === 'task' || i.type === 'study')).map((i) => ({
+      id: String(i.id), type: i.type, name: String(i.name || '').slice(0, 120),
+      subject: NAMES.includes(i.subject) ? i.subject : NAMES[0],
+      min: num(i.min, 0), done: isDate(i.done) ? i.done : null, marked: !!i.marked
+    }));
+    d.events = raw.events.filter((e) => e && isDate(e.date)).map((e) => ({
+      id: String(e.id), date: e.date, name: String(e.name || '').slice(0, 120),
+      time: /^\d{2}:\d{2}$/.test(e.time) ? e.time : ''
+    }));
+    return d;
+  }
+  function load() {
+    try { return clean(JSON.parse(localStorage.getItem(KEY))) || fresh(); } catch { return fresh(); }
+  }
+  let data = load();
+  let saveFailed = false;
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(data)); saveFailed = false; } catch { saveFailed = true; }
+  }
+
+  /* ---------- helpers ---------- */
+  const pad = (n) => String(n).padStart(2, '0');
+  const key = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const today = () => key(new Date());
+  const fromKey = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+  const fmt = (m) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`);
+  const eur = (m) => (m >= 90 ? 4 : m >= 45 ? 2 : m >= 25 ? 1 : 0);
+  const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const sum = (list) => list.reduce((a, i) => a + i.min, 0);
+  const svg = (d, size = 18, w = 2) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="square" aria-hidden="true"><path d="${d}"/></svg>`;
+  const CHECK = 'M5 12.5l4.5 4.5L19 7', PLUS = 'M12 5v14M5 12h14', MINUS = 'M5 12h14', CROSS = 'M6 6l12 12M18 6L6 18';
+  const tile = (n) => `<span class="tile" style="background:${SUBJECTS[n].color}" aria-hidden="true">${svg(SUBJECTS[n].d)}</span>`;
+  const bar = (pct, cls) => `<div class="bar ${cls}"><i style="width:${Math.min(100, pct)}%"></i></div>`;
+  const section = (title, right = '') => `<div class="section"><h2>${title}</h2>${right}</div>`;
+  const note = (t) => `<span class="note">${t}</span>`;
+
+  const studyDone = () => data.items.filter((i) => i.type === 'study' && i.done);
+  const pot = () => studyDone().reduce((a, i) => a + (i.marked ? eur(i.min) : 0), 0);
+  const eventsOn = (date) => data.events.filter((e) => e.date === date).sort((a, b) => a.time.localeCompare(b.time));
+  const passed = (e) => {
+    const now = new Date();
+    return e.date < today() || (e.date === today() && !!e.time && e.time <= `${pad(now.getHours())}:${pad(now.getMinutes())}`);
+  };
+
+  /* ---------- views ---------- */
+  const ui = { tab: 'home', selected: today(), month: today().slice(0, 7), editing: false, subject: NAMES[0], min: 45 };
+
+  function home() {
+    const t = today();
+    const todayMin = sum(studyDone().filter((i) => i.done === t));
+    const monday = new Date(); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    const from = key(monday);
+    const week = studyDone().filter((i) => i.done >= from && i.done <= t);
+    const subjects = NAMES.map((n) => ({ n, min: sum(week.filter((i) => i.subject === n)) })).sort((a, b) => b.min - a.min);
+    const events = eventsOn(t);
+    const items = data.items.filter((i) => !i.done || i.done === t);
+    const open = items.filter((i) => !i.done);
+    const done = items.filter((i) => i.done);
+    const total = items.length + events.length;
+    const finished = done.length + events.filter(passed).length;
+    const toGo = data.goalMin - todayMin;
+
+    const subjectRows = subjects.map(({ n, min }) => {
+      const target = data.targets[n] * 60, met = min >= target;
+      return `<div class="row">${tile(n)}<div class="grow"><div class="between"><span class="name">${n}</span>` +
+        `<span class="small ${met ? 'met' : ''}">${met ? svg(CHECK, 14, 2.6) : ''}${fmt(min)} / ${data.targets[n]}h${met ? '<span hidden> target met</span>' : ''}</span></div>` +
+        `${bar((min / target) * 100, 'sub-bar')}</div></div>`;
+    }).join('');
+
+    const remove = (kind, id, name) => (ui.editing ? `<button class="icon-btn" data-act="remove-${kind}" data-id="${esc(id)}" aria-label="Remove ${esc(name)}">${svg(CROSS, 16)}</button>` : '');
+    const itemRow = (i) => `<div class="row ${i.done ? 'done' : ''}">` +
+      `<button class="check" role="checkbox" aria-checked="${!!i.done}" aria-label="${esc(i.name)}" data-act="toggle" data-id="${esc(i.id)}"><span>${svg(CHECK, 14, 3)}</span></button>` +
+      `<div class="grow"><div class="name">${esc(i.name)}</div><div class="small">${i.type === 'study' ? `Study block, ${fmt(i.min)}` : 'To-do'}</div></div>` +
+      (i.type === 'study' && i.done && !ui.editing ? `<button class="pill" data-act="mark" data-id="${esc(i.id)}" aria-pressed="${i.marked}" aria-label="${i.marked ? 'Marked, remove reward' : 'Mark for reward'}"><span>${i.marked ? `+€${eur(i.min)}` : 'Mark'}</span></button>` : '') +
+      remove('item', i.id, i.name) + '</div>';
+    const eventRow = (e) => `<div class="row event ${passed(e) ? 'done' : ''}"><span class="time">${e.time || 'Today'}</span><div class="grow"><div class="name">${esc(e.name)}</div></div>${remove('event', e.id, e.name)}</div>`;
+    const list = events.map(eventRow).join('') + open.map(itemRow).join('') + done.map(itemRow).join('');
+
+    return `<div class="hero"><h1 class="big" aria-label="Studied today: ${fmt(todayMin)}">${Math.floor(todayMin / 60)}h ${todayMin % 60}m</h1>` +
+      `<button class="count" data-act="jump"><b>${finished}/${total}</b><span class="small">tasks &amp; events</span></button></div>` +
+      bar((todayMin / data.goalMin) * 100, 'day-bar') +
+      `<div class="caption small"><span>${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</span><span>${todayMin === 0 ? `Goal ${fmt(data.goalMin)}` : toGo > 0 ? `${fmt(toGo)} to ${fmt(data.goalMin)}` : `${fmt(data.goalMin)} goal met`}</span></div>` +
+      '<div class="columns"><div>' +
+      section('This week', note(`${fmt(sum(week))} of ${NAMES.reduce((a, n) => a + data.targets[n], 0)}h`)) +
+      `<div class="card">${subjectRows}</div></div><div id="todo">` +
+      section('To do', total ? `<button class="text-btn" data-act="edit">${ui.editing ? 'Done' : 'Edit'}</button>` : '') +
+      `<div class="card">${list || '<div class="row"><span class="note">Nothing yet. Add a study block or a to-do.</span></div>'}` +
+      `<form data-form="block"><select class="subject" name="subject" aria-label="Subject">${NAMES.map((n) => `<option ${n === ui.subject ? 'selected' : ''}>${n}</option>`).join('')}</select>` +
+      `<select name="min" aria-label="Minutes">${[15, 25, 30, 45, 60, 75, 90, 120, 150, 180].map((m) => `<option value="${m}" ${m === ui.min ? 'selected' : ''}>${fmt(m)}</option>`).join('')}</select>` +
+      '<button class="text-btn">Add block</button></form>' +
+      '<form data-form="task"><input type="text" name="name" maxlength="120" required placeholder="Add a to-do" aria-label="New to-do" autocomplete="off"><button class="text-btn">Add</button></form>' +
+      '</div></div></div>';
+  }
+
+  function calendar() {
+    const [y, m] = ui.month.split('-').map(Number);
+    const first = new Date(y, m - 1, 1);
+    const count = new Date(y, m, 0).getDate();
+    let cells = '<span></span>'.repeat((first.getDay() + 6) % 7);
+    for (let d = 1; d <= count; d++) {
+      const k = `${ui.month}-${pad(d)}`;
+      const cls = [k === today() && 'today', k === ui.selected && 'selected', data.events.some((e) => e.date === k) && 'has'].filter(Boolean).join(' ');
+      cells += `<button class="day ${cls}" data-act="pick" data-id="${k}" aria-label="${fromKey(k).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}" aria-pressed="${k === ui.selected}"><span>${d}</span><i></i></button>`;
+    }
+    const list = eventsOn(ui.selected).map((e) =>
+      `<div class="row"><span class="time">${e.time || 'All day'}</span><div class="grow name">${esc(e.name)}</div><button class="icon-btn" data-act="remove-event" data-id="${esc(e.id)}" aria-label="Remove ${esc(e.name)}">${svg(CROSS, 16)}</button></div>`).join('');
+    return `<div class="month"><h1>${first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</h1><div style="display:flex">` +
+      `<button class="icon-btn" data-act="month" data-id="-1" aria-label="Previous month">${svg('M15 5l-7 7 7 7', 20)}</button>` +
+      `<button class="icon-btn" data-act="month" data-id="1" aria-label="Next month">${svg('M9 5l7 7-7 7', 20)}</button></div></div>` +
+      `<div class="card cal"><div class="grid weekdays"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div><div class="grid">${cells}</div></div>` +
+      section(fromKey(ui.selected).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })) +
+      `<div class="card">${list}<form data-form="event"><input type="time" name="time" aria-label="Time"><input type="text" name="name" maxlength="120" required placeholder="Add event" aria-label="Event name" autocomplete="off"><button class="text-btn">Add</button></form></div>`;
+  }
+
+  function allTime() {
+    const done = studyDone();
+    const totals = NAMES.map((n) => ({ n, min: sum(done.filter((i) => i.subject === n)) })).sort((a, b) => b.min - a.min);
+    const top = totals[0].min || 1;
+    const all = sum(done);
+    return `<h1 class="big">${Math.floor(all / 60)}h ${all % 60}m</h1><div class="small" style="margin-top:8px">studied in total</div>` +
+      section('By subject') + `<div class="card">${totals.map(({ n, min }) =>
+        `<div class="row">${tile(n)}<div class="grow"><div class="between"><span class="name">${n}</span><span class="small">${fmt(min)}</span></div>${bar((min / top) * 100, 'sub-bar')}</div></div>`).join('')}</div>` +
+      section('Rewards') + '<div class="card">' +
+      `<div class="row between"><span class="name">Reward pot</span><span class="money">€${pot()}</span></div>` +
+      (data.vaultStart ? `<div class="row between"><span class="name">Left in the vault</span><span class="money">€${Math.max(0, data.vaultStart - pot())}</span></div>` : '') + '</div>';
+  }
+
+  function profile() {
+    const step = (what, value, label) => `<span class="stepper"><b>${value}</b><span>` +
+      `<button class="icon-btn" data-act="step" data-id="${what}" data-dir="-1" aria-label="Lower ${label}">${svg(MINUS, 16)}</button>` +
+      `<button class="icon-btn" data-act="step" data-id="${what}" data-dir="1" aria-label="Raise ${label}">${svg(PLUS, 16)}</button></span></span>`;
+    const link = (name, status) => `<div class="row between"><span class="name">${name}</span><span class="small">${status}</span></div>`;
+    return `<h1>${esc(data.name || 'Profile')}</h1>` +
+      '<div class="card">' +
+      `<label class="row between"><span class="name">Name</span><input class="field" type="text" data-field="name" maxlength="40" value="${esc(data.name)}" placeholder="Your name" autocomplete="off"></label>` +
+      `<div class="row between"><span class="name">Daily goal</span>${step('goal', fmt(data.goalMin), 'daily goal')}</div>` +
+      `<label class="row between"><span class="name">Vault (€)</span><input class="field" type="number" inputmode="numeric" min="0" data-field="vault" value="${data.vaultStart || ''}" placeholder="0"></label></div>` +
+      section('Weekly targets') + `<div class="card">${NAMES.map((n) => `<div class="row">${tile(n)}<span class="grow name">${n}</span>${step(n, `${data.targets[n]}h`, `${n} target`)}</div>`).join('')}</div>` +
+      section('Connections') + `<div class="card">${link('Google Calendar', 'Not connected')}${link('Claude', 'Not connected')}${link('Teams', 'Needs school approval')}${link('Latent', 'Not available')}</div>` +
+      section('Your data') + '<div class="card">' +
+      '<div class="row between"><span class="name">Backup</span><span style="display:flex;gap:16px"><button class="text-btn" data-act="export">Export</button>' +
+      '<label class="text-btn file" style="display:flex;align-items:center;justify-content:center">Import<input type="file" accept="application/json,.json" data-field="import" aria-label="Import backup"></label></span></div></div>' +
+      '<p class="small">Everything is saved on this device only.</p>';
+  }
+
+  const VIEWS = { home, calendar, all: allTime, profile };
+  const main = document.getElementById('main');
+  const nav = document.getElementById('nav');
+
+  function render() {
+    main.className = ui.tab === 'home' ? 'wide' : '';
+    main.innerHTML = (saveFailed ? '<p role="alert">This browser is blocking storage, so changes will be lost when you close the app.</p>' : '') + VIEWS[ui.tab]();
+    nav.innerHTML = TABS.map(([id, label, d]) =>
+      `<button data-act="tab" data-id="${id}" ${id === ui.tab ? 'aria-current="page"' : ''}><svg width="23" height="23" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg><span>${label}</span></button>`).join('');
+  }
+  const commit = () => { save(); render(); };
+
+  /* ---------- actions ---------- */
+  const find = (id) => data.items.find((i) => i.id === id);
+  const actions = {
+    tab: (id) => { ui.tab = id; ui.editing = false; if (id === 'calendar') { ui.selected = today(); ui.month = today().slice(0, 7); } render(); window.scrollTo(0, 0); },
+    jump: () => document.getElementById('todo').scrollIntoView({ behavior: 'smooth' }),
+    edit: () => { ui.editing = !ui.editing; render(); },
+    toggle: (id) => { const i = find(id); if (!i) return; i.done = i.done ? null : today(); if (!i.done) i.marked = false; commit(); },
+    mark: (id) => { const i = find(id); if (!i) return; i.marked = !i.marked; commit(); },
+    'remove-item': (id) => { data.items = data.items.filter((i) => i.id !== id); commit(); },
+    'remove-event': (id) => { data.events = data.events.filter((e) => e.id !== id); commit(); },
+    pick: (id) => { ui.selected = id; render(); },
+    month: (dir) => {
+      const [y, m] = ui.month.split('-').map(Number);
+      ui.month = key(new Date(y, m - 1 + Number(dir), 1)).slice(0, 7);
+      ui.selected = ui.month === today().slice(0, 7) ? today() : `${ui.month}-01`;
+      render();
+    },
+    step: (what, el) => {
+      const dir = Number(el.dataset.dir);
+      if (what === 'goal') data.goalMin = Math.max(30, Math.min(720, data.goalMin + dir * 30));
+      else data.targets[what] = Math.max(1, Math.min(40, data.targets[what] + dir));
+      commit();
+    },
+    export: () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+      a.download = `organisation-backup-${today()}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+  };
+
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-act]');
+    if (el) actions[el.dataset.act](el.dataset.id, el);
+  });
+
+  document.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const form = e.target, f = new FormData(form), kind = form.dataset.form;
+    const name = String(f.get('name') || '').trim();
+    if (kind === 'block') {
+      ui.subject = f.get('subject'); ui.min = Number(f.get('min'));
+      data.items.push({ id: uid(), type: 'study', name: ui.subject, subject: ui.subject, min: ui.min, done: null, marked: false });
+    } else if (!name) {
+      return;
+    } else if (kind === 'task') {
+      data.items.push({ id: uid(), type: 'task', name, subject: NAMES[0], min: 0, done: null, marked: false });
+    } else {
+      data.events.push({ id: uid(), date: ui.selected, time: String(f.get('time') || ''), name });
+    }
+    commit();
+  });
+
+  document.addEventListener('change', async (e) => {
+    const field = e.target.dataset.field;
+    if (field === 'name') { data.name = e.target.value.trim(); commit(); }
+    if (field === 'vault') { data.vaultStart = Math.max(0, Math.floor(Number(e.target.value)) || 0); commit(); }
+    if (field === 'import' && e.target.files[0]) {
+      let next = null;
+      try { next = clean(JSON.parse(await e.target.files[0].text())); } catch { next = null; }
+      if (!next) { alert('That file is not an Organisation backup.'); e.target.value = ''; return; }
+      if (confirm('Replace everything on this device with the backup?')) { data = next; commit(); }
+      else e.target.value = '';
+    }
+  });
+
+  // Keep the date and passed events current without wiping something being typed.
+  const refresh = () => { if (!document.activeElement || !document.activeElement.matches('input,select')) render(); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { data = load(); refresh(); } });
+  setInterval(refresh, 60000);
+
+  render();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+})();
