@@ -37,6 +37,7 @@
       id: String(i.id), type: i.type, name: String(i.name || '').slice(0, 120),
       subject: NAMES.includes(i.subject) ? i.subject : NAMES[0],
       min: num(i.min, 0), done: isDate(i.done) ? i.done : null, marked: !!i.marked, latent: !!i.latent,
+      date: isDate(i.date) ? i.date : null, time: /^\d{2}:\d{2}$/.test(i.time) ? i.time : '',
       parts: Array.isArray(i.parts) ? i.parts.filter((p) => p && NAMES.includes(p.s) && num(p.m, 0) > 0).map((p) => ({ s: p.s, m: p.m })) : []
     }));
     if (raw.last && Array.isArray(raw.last.picked)) d.last = { min: Math.min(779, Math.floor(num(raw.last.min, 30))), picked: raw.last.picked.filter((n) => NAMES.includes(n)) };
@@ -82,6 +83,9 @@
     return studyDone().filter((i) => i.done >= from && i.done <= to);
   };
   const pot = () => studyDone().reduce((a, i) => a + (i.marked ? eur(i.min) : 0), 0);
+  // An open item sits on its planned day. Undated or overdue ones move along with today.
+  const dueOn = (i, day) => !i.done && (day === today() ? !i.date || i.date <= day : i.date === day && day > today());
+  const byTime = (a, b) => (a.time || '99').localeCompare(b.time || '99');
   const eventsOn = (date) => data.events.filter((e) => e.date === date).sort((a, b) => a.time.localeCompare(b.time));
   const passed = (e) => {
     const now = new Date();
@@ -89,7 +93,7 @@
   };
 
   /* ---------- views ---------- */
-  const ui = { tab: 'home', selected: today(), month: today().slice(0, 7), editing: false, planning: false, subject: NAMES[0], min: 45, draft: '', arrived: null };
+  const ui = { tab: 'home', selected: today(), month: today().slice(0, 7), editing: false, planning: false, adding: false, kind: 'study', subject: NAMES[0], min: 45, time: '', draft: '', arrived: null };
 
   function home() {
     const t = today();
@@ -97,7 +101,7 @@
     const week = thisWeek();
     const subjects = NAMES.map((n) => ({ n, min: minutesOn(week, n) }));
     const events = eventsOn(t);
-    const items = data.items.filter((i) => !i.done || i.done === t);
+    const items = data.items.filter((i) => (i.done ? i.done === t : dueOn(i, t)));
     const open = items.filter((i) => !i.done);
     const done = items.filter((i) => i.done);
     const total = items.length + events.length;
@@ -128,45 +132,61 @@
   const CAL = 'M5 5h14v15H5zM5 10h14M9 3v4M15 3v4';
   const EURO_MIN = 25;
 
+  /* rows shared by the home list and the calendar */
+  const removeButton = (kind, id, name) => (ui.editing ? `<button class="icon-btn remove" data-act="remove-${kind}" data-id="${esc(id)}" aria-label="Remove ${esc(name)}">${svg(CROSS, 16)}</button>` : '');
+  function itemRow(i) {
+    const what = i.type !== 'study' ? '' : i.parts && i.parts.length > 1 ? i.parts.map((p) => `${p.s} ${fmt(p.m)}`).join(', ') : `${fmt(i.min)} study`;
+    const line = [!i.done && i.time, what, i.latent && 'Latent'].filter(Boolean).join(', ');
+    const dot = i.type === 'study' ? `<i class="dot" style="background:${SUBJECTS[i.subject].color}"></i>` : '';
+    const reward = i.type === 'study' && i.done && !ui.editing && i.min >= EURO_MIN ?
+      `<button class="pill" data-act="mark" data-id="${esc(i.id)}" aria-pressed="${i.marked}" aria-label="${i.marked ? `€${eur(i.min)} claimed, undo` : 'Claim reward'}"><span>${i.marked ? `+€${eur(i.min)}` : `Claim €${eur(i.min)}`}</span></button>` : '';
+    return `<div class="row item ${i.done ? 'done' : ''} ${ui.arrived === i.id ? 'arrive' : ''}">` +
+      `<span class="slot">${Haptics.wrap(`<button class="check" role="checkbox" aria-checked="${!!i.done}" aria-label="${esc(i.name)}" data-act="toggle" data-id="${esc(i.id)}"><span>${svg(CHECK, 15, 3.2)}</span></button>`)}</span>` +
+      `<div class="grow"><div class="name">${esc(i.name)}</div>${line ? `<div class="small">${dot}${line}</div>` : ''}</div>${reward}${removeButton('item', i.id, i.name)}</div>`;
+  }
+  const eventRow = (e, over) => `<div class="row item event ${over ? 'done' : ''}"><span class="slot glyph">${svg(CAL, 20, 1.8)}</span>` +
+    `<div class="grow"><div class="name">${esc(e.name)}</div><div class="small">${e.time || 'All day'}</div></div>${removeButton('event', e.id, e.name)}</div>`;
+
+  // one timeline: all-day events first, then anything with a time in order, then the rest
+  const timeline = (events, items, over) => [
+    ...events.map((e) => ({ time: e.time || '00:00', html: eventRow(e, over) })),
+    ...items.map((i) => ({ time: i.time, html: itemRow(i) }))
+  ].sort(byTime).map((r) => r.html).join('');
+  const editButton = () => `<button class="text-btn" data-act="edit">${ui.editing ? 'Done' : 'Edit'}</button>`;
+  const composer = () => '<form data-form="task" class="composer"><span class="slot glyph">' + svg(PLUS, 20, 2) + '</span>' +
+    `<input type="text" name="name" maxlength="120" required placeholder="New to-do" aria-label="New to-do" autocomplete="off" enterkeyhint="done" data-field="draft" value="${esc(ui.draft)}"><button class="text-btn add">Add</button></form>`;
+  const planFields = (timed) => '<div class="choices" role="group" aria-label="Subject">' +
+    NAMES.map((n) => `<button class="choice" data-act="plan-subject" data-id="${n}" aria-pressed="${n === ui.subject}" style="--c:${SUBJECTS[n].color}"><i></i><span>${n}</span></button>`).join('') +
+    '</div><div class="segmented" role="group" aria-label="Length">' +
+    PLAN_MINUTES.map((m) => `<button data-act="plan-min" data-id="${m}" aria-pressed="${m === ui.min}">${fmt(m)}</button>`).join('') + '</div>' +
+    (timed ? `<label class="timefield"><span>Time, optional</span><input type="time" data-field="time" value="${esc(ui.time)}"></label>` : '') +
+    Haptics.wrap('<button class="primary" data-act="plan-add">Add study session</button>');
+  const opener = (act, open, icon, label) => `<button class="row plan-toggle" data-act="${act}" aria-expanded="${open}"><span class="slot glyph">${svg(icon, 20, 1.8)}</span><span class="grow">${label}</span>` +
+    `<span class="chevron">${svg('M7 10l5 5 5-5', 18, 2)}</span></button>`;
+
   function todoList(items, events) {
-    const open = items.filter((i) => !i.done), done = items.filter((i) => i.done);
+    const open = items.filter((i) => !i.done).sort(byTime), done = items.filter((i) => i.done);
     const ahead = events.filter((e) => !passed(e)), gone = events.filter(passed);
     const left = open.length + ahead.length;
 
-    const remove = (kind, id, name) => (ui.editing ? `<button class="icon-btn remove" data-act="remove-${kind}" data-id="${esc(id)}" aria-label="Remove ${esc(name)}">${svg(CROSS, 16)}</button>` : '');
-    const detail = (i) => {
-      if (i.type !== 'study') return '';
-      const what = i.parts && i.parts.length > 1 ? i.parts.map((p) => `${p.s} ${fmt(p.m)}`).join(', ') : `${fmt(i.min)} study`;
-      return `<div class="small"><i class="dot" style="background:${SUBJECTS[i.subject].color}"></i>${what}${i.latent ? ', Latent' : ''}</div>`;
-    };
-    const reward = (i) => {
-      if (i.type !== 'study' || !i.done || ui.editing || i.min < EURO_MIN) return '';
-      return `<button class="pill" data-act="mark" data-id="${esc(i.id)}" aria-pressed="${i.marked}" aria-label="${i.marked ? `€${eur(i.min)} claimed, undo` : 'Claim reward'}"><span>${i.marked ? `+€${eur(i.min)}` : `Claim €${eur(i.min)}`}</span></button>`;
-    };
-    const itemRow = (i) => `<div class="row item ${i.done ? 'done' : ''} ${ui.arrived === i.id ? 'arrive' : ''}">` +
-      `<span class="slot">${Haptics.wrap(`<button class="check" role="checkbox" aria-checked="${!!i.done}" aria-label="${esc(i.name)}" data-act="toggle" data-id="${esc(i.id)}"><span>${svg(CHECK, 15, 3.2)}</span></button>`)}</span>` +
-      `<div class="grow"><div class="name">${esc(i.name)}</div>${detail(i)}</div>${reward(i)}${remove('item', i.id, i.name)}</div>`;
-    const eventRow = (e, over) => `<div class="row item event ${over ? 'done' : ''}"><span class="slot glyph">${svg(CAL, 20, 1.8)}</span>` +
-      `<div class="grow"><div class="name">${esc(e.name)}</div><div class="small">${e.time || 'All day'}</div></div>${remove('event', e.id, e.name)}</div>`;
-
-    const openRows = ahead.map((e) => eventRow(e, false)).join('') + open.map(itemRow).join('');
+    const openRows = timeline(ahead, open, false);
     const doneRows = done.map(itemRow).join('') + gone.map((e) => eventRow(e, true)).join('');
     const cleared = !left && doneRows ? '<div class="row"><span class="note">All done for today.</span></div>' : '';
+    const planner = opener('plan', ui.planning, 'M12 7v5l3 2M12 3a9 9 0 110 18 9 9 0 010-18z', 'Plan a study session') +
+      (ui.planning ? `<div class="plan">${planFields(false)}</div>` : '');
 
-    const composer = '<form data-form="task" class="composer"><span class="slot glyph">' + svg(PLUS, 20, 2) + '</span>' +
-      `<input type="text" name="name" maxlength="120" required placeholder="New to-do" aria-label="New to-do" autocomplete="off" enterkeyhint="done" data-field="draft" value="${esc(ui.draft)}"><button class="text-btn add">Add</button></form>`;
-    const planner = `<button class="row plan-toggle" data-act="plan" aria-expanded="${ui.planning}"><span class="slot glyph">${svg('M12 7v5l3 2M12 3a9 9 0 110 18 9 9 0 010-18z', 20, 1.8)}</span><span class="grow">Plan a study block</span>` +
-      `<span class="chevron">${svg('M7 10l5 5 5-5', 18, 2)}</span></button>` +
-      (ui.planning ? '<div class="plan"><div class="choices" role="group" aria-label="Subject">' +
-        NAMES.map((n) => `<button class="choice" data-act="plan-subject" data-id="${n}" aria-pressed="${n === ui.subject}" style="--c:${SUBJECTS[n].color}"><i></i><span>${n}</span></button>`).join('') +
-        '</div><div class="segmented" role="group" aria-label="Length">' +
-        PLAN_MINUTES.map((m) => `<button data-act="plan-min" data-id="${m}" aria-pressed="${m === ui.min}">${fmt(m)}</button>`).join('') +
-        `</div>${Haptics.wrap('<button class="primary" data-act="plan-add">Add block</button>')}</div>` : '');
-
-    return section('To do', `<span class="head-right">${left ? note(`${left} left`) : ''}${items.length + events.length ? `<button class="text-btn" data-act="edit">${ui.editing ? 'Done' : 'Edit'}</button>` : ''}</span>`) +
-      `<div class="card">${openRows || cleared}${composer}${planner}</div>` +
+    return section('To do', `<span class="head-right">${left ? note(`${left} left`) : ''}${items.length + events.length ? editButton() : ''}</span>`) +
+      `<div class="card">${openRows || cleared}${composer()}${planner}</div>` +
       (doneRows ? section('Done', note(String(done.length + gone.length))) + `<div class="card finished">${doneRows}</div>` : '');
   }
+
+  // everything that belongs to one day
+  const onDay = (k) => ({
+    events: eventsOn(k),
+    open: data.items.filter((i) => dueOn(i, k)).sort(byTime),
+    done: data.items.filter((i) => i.done === k)
+  });
+  const longDate = (k) => fromKey(k).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
   function calendar() {
     const [y, m] = ui.month.split('-').map(Number);
@@ -175,17 +195,40 @@
     let cells = '<span></span>'.repeat((first.getDay() + 6) % 7);
     for (let d = 1; d <= count; d++) {
       const k = `${ui.month}-${pad(d)}`;
-      const cls = [k === today() && 'today', k === ui.selected && 'selected', data.events.some((e) => e.date === k) && 'has'].filter(Boolean).join(' ');
-      cells += `<button class="day ${cls}" data-act="pick" data-id="${k}" aria-label="${fromKey(k).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}" aria-pressed="${k === ui.selected}"><span>${d}</span><i></i></button>`;
+      const day = onDay(k);
+      const has = [['done', day.done.length, 'done'], ['todo', day.open.length, 'to do'], ['event', day.events.length, 'events']].filter((h) => h[1]);
+      const cls = [k === today() && 'today', k === ui.selected && 'selected'].filter(Boolean).join(' ');
+      cells += `<button class="day ${cls}" data-act="pick" data-id="${k}" aria-label="${longDate(k)}${has.map((h) => `, ${h[1]} ${h[2]}`).join('')}" aria-pressed="${k === ui.selected}"><span>${d}</span><em class="dots">${has.map((h) => `<i class="${h[0]}"></i>`).join('')}</em></button>`;
     }
-    const list = eventsOn(ui.selected).map((e) =>
-      `<div class="row"><span class="time">${e.time || 'All day'}</span><div class="grow name">${esc(e.name)}</div><button class="icon-btn" data-act="remove-event" data-id="${esc(e.id)}" aria-label="Remove ${esc(e.name)}">${svg(CROSS, 16)}</button></div>`).join('');
+
+    const sel = ui.selected, day = onDay(sel), past = sel < today();
+    const studied = sum(day.done.filter((i) => i.type === 'study'));
+    const rows = timeline(day.events, day.open, false);
+    const any = day.events.length + day.open.length + day.done.length;
+
+    // a day in the past only takes events; study and to-dos are for today onwards
+    const kind = past ? 'event' : ui.kind;
+    const fields = kind === 'study' ? `<div class="plan">${planFields(true)}</div>` : kind === 'todo' ? composer() :
+      '<form data-form="event" class="event-form"><input type="time" name="time" aria-label="Time"><input type="text" name="name" maxlength="120" required placeholder="Event name" aria-label="Event name" autocomplete="off"><button class="text-btn">Add</button></form>';
+    const tabsFor = past ? '' : '<div class="segmented kinds" role="group" aria-label="What to add">' +
+      [['study', 'Study'], ['event', 'Event'], ['todo', 'To-do']].map(([id, label]) => `<button data-act="kind" data-id="${id}" aria-pressed="${kind === id}">${label}</button>`).join('') + '</div>';
+    const add = opener('add', ui.adding, PLUS, past ? 'Add an event' : 'Add to this day') + (ui.adding ? `<div class="adder">${tabsFor}${fields}</div>` : '');
+
+    const coming = [
+      ...data.events.filter((e) => e.date > today()).map((e) => ({ date: e.date, time: e.time, name: e.name, what: 'Event', color: '' })),
+      ...data.items.filter((i) => !i.done && i.date > today()).map((i) => ({ date: i.date, time: i.time, name: i.name, what: i.type === 'study' ? `${fmt(i.min)} study` : 'To-do', color: i.type === 'study' ? SUBJECTS[i.subject].color : '' }))
+    ].sort((a, b) => a.date.localeCompare(b.date) || byTime(a, b)).slice(0, 8);
+
     return `<div class="month"><h1>${first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</h1><div style="display:flex">` +
       `<button class="icon-btn" data-act="month" data-id="-1" aria-label="Previous month">${svg('M15 5l-7 7 7 7', 20)}</button>` +
       `<button class="icon-btn" data-act="month" data-id="1" aria-label="Next month">${svg('M9 5l7 7-7 7', 20)}</button></div></div>` +
-      `<div class="card cal"><div class="grid weekdays"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div><div class="grid">${cells}</div></div>` +
-      section(fromKey(ui.selected).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })) +
-      `<div class="card">${list}<form data-form="event"><input type="time" name="time" aria-label="Time"><input type="text" name="name" maxlength="120" required placeholder="Add event" aria-label="Event name" autocomplete="off"><button class="text-btn">Add</button></form></div>`;
+      `<div class="card cal"><div class="grid weekdays"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div><div class="grid">${cells}</div>` +
+      '<div class="key" aria-hidden="true"><span><i class="done"></i>Done</span><span><i class="todo"></i>To do</span><span><i class="event"></i>Event</span></div></div>' +
+      section(longDate(sel), `<span class="head-right">${studied ? `<span class="note studied">${fmt(studied)} studied</span>` : ''}${any ? editButton() : ''}</span>`) +
+      `<div class="card">${rows || `<div class="row"><span class="note">${any ? 'Nothing left to do.' : past ? 'Nothing on this day.' : 'Nothing planned yet.'}</span></div>`}${add}</div>` +
+      (day.done.length ? section('Done', note(String(day.done.length))) + `<div class="card finished">${day.done.map(itemRow).join('')}</div>` : '') +
+      (coming.length ? section('Coming up') + `<div class="card">${coming.map((c) =>
+        `<button class="row upcoming" data-act="pick" data-id="${c.date}"><span class="grow"><span class="name">${esc(c.name)}</span><span class="small">${c.color ? `<i class="dot" style="background:${c.color}"></i>` : ''}${[fromKey(c.date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }), c.time, c.what].filter(Boolean).join(', ')}</span></span></button>`).join('')}</div>` : '');
   }
 
   function allTime() {
@@ -365,6 +408,7 @@
 
   /* ---------- actions ---------- */
   const find = (id) => data.items.find((i) => i.id === id);
+  const addDay = () => (ui.tab === 'calendar' ? ui.selected : today());
   function logSession({ min, parts, latent }) {
     data.items.push({ id: uid(), type: 'study', name: parts.map((p) => p.s).join(' + '), subject: parts[0].s, min, parts, latent, done: today(), marked: true });
     data.last = { min, picked: parts.map((p) => p.s) };
@@ -382,7 +426,7 @@
         onLog: logSession, onClose: () => { render(); el.focus({ preventScroll: true }); }
       });
     },
-    tab: (id) => { ui.tab = id; ui.editing = false; if (id === 'calendar') { ui.selected = today(); ui.month = today().slice(0, 7); } render(); main.scrollTo(0, 0); },
+    tab: (id) => { ui.tab = id; ui.editing = false; ui.adding = false; ui.planning = false; if (id === 'calendar') { ui.selected = today(); ui.month = today().slice(0, 7); } render(); main.scrollTo(0, 0); },
     jump: () => document.getElementById('todo').scrollIntoView({ behavior: 'smooth' }),
     edit: () => { ui.editing = !ui.editing; render(); },
     toggle: (id, el) => {
@@ -407,17 +451,25 @@
       // bring the whole planner above the tab bar
       if (ui.planning) main.querySelector('.plan').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     },
+    add: () => {
+      ui.adding = !ui.adding;
+      render();
+      if (ui.adding) main.querySelector('.adder').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    },
+    kind: (id) => { ui.kind = id; render(); main.querySelector('.adder').scrollIntoView({ block: 'nearest' }); },
     'plan-subject': (id) => { ui.subject = id; render(); },
     'plan-min': (id) => { ui.min = Number(id); render(); },
     'plan-add': () => {
-      data.items.push({ id: uid(), type: 'study', name: ui.subject, subject: ui.subject, min: ui.min, done: null, marked: false });
+      data.items.push({ id: uid(), type: 'study', name: ui.subject, subject: ui.subject, min: ui.min, done: null, marked: false, date: addDay(), time: ui.tab === 'calendar' ? ui.time : '' });
       ui.planning = false;
+      ui.adding = false;
+      ui.time = '';
       commit();
     },
     mark: (id) => { const i = find(id); if (!i) return; i.marked = !i.marked; commit(); },
     'remove-item': (id) => { data.items = data.items.filter((i) => i.id !== id); commit(); },
     'remove-event': (id) => { data.events = data.events.filter((e) => e.id !== id); commit(); },
-    pick: (id) => { ui.selected = id; render(); },
+    pick: (id) => { ui.selected = id; ui.month = id.slice(0, 7); ui.editing = false; render(); },
     month: (dir) => {
       const [y, m] = ui.month.split('-').map(Number);
       ui.month = key(new Date(y, m - 1 + Number(dir), 1)).slice(0, 7);
@@ -453,7 +505,7 @@
     if (!name) {
       return;
     } else if (kind === 'task') {
-      data.items.push({ id: uid(), type: 'task', name, subject: NAMES[0], min: 0, done: null, marked: false });
+      data.items.push({ id: uid(), type: 'task', name, subject: NAMES[0], min: 0, done: null, marked: false, date: addDay(), time: '' });
       ui.draft = '';
       commit();
       main.querySelector('[data-field=draft]').focus({ preventScroll: true });
@@ -464,7 +516,7 @@
     commit();
   });
 
-  document.addEventListener('input', (e) => { if (e.target.dataset.field === 'draft') ui.draft = e.target.value; });
+  document.addEventListener('input', (e) => { const f = e.target.dataset.field; if (f === 'draft' || f === 'time') ui[f] = e.target.value; });
 
   document.addEventListener('change', async (e) => {
     const field = e.target.dataset.field;

@@ -79,7 +79,7 @@ h2{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em}
 .plan{scroll-margin-bottom:120px}
 .plan .choice{background:var(--raise);padding:0 10px}
 .segmented{display:flex;gap:2px;padding:3px;border-radius:12px;background:var(--raise)}
-.segmented button{flex:1;min-height:40px;border-radius:9px;font-size:14px;font-weight:600;color:var(--mute);transition:background-color .15s,color .15s}
+.segmented button{flex:1 0 auto;white-space:nowrap;padding:0 4px;min-height:40px;border-radius:9px;font-size:14px;font-weight:600;color:var(--mute);transition:background-color .15s,color .15s}
 .segmented button[aria-pressed=true]{background:#3a3a40;color:var(--ink)}
 .text-btn{min-height:44px;min-width:44px;font-size:15px;font-weight:600}
 .pill{min-height:44px;display:flex;align-items:center}
@@ -92,7 +92,7 @@ form input[type=text]{flex:1;min-width:0}
 input[type=time]{flex:none;width:112px;border-radius:12px;background:var(--raise);padding:0 8px}
 
 .month{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
-.month h1{margin:0;font-size:28px}
+.month h1{margin:0;font-size:min(28px,7.6vw);white-space:nowrap}
 .grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center}
 .cal{padding:12px 6px 8px}
 .weekdays{font-size:12px;font-weight:600;color:var(--mute);padding-bottom:4px}
@@ -100,8 +100,26 @@ input[type=time]{flex:none;width:112px;border-radius:12px;background:var(--raise
 .day span{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center}
 .day.today span{background:var(--raise);font-weight:700;color:var(--gold)}
 .day.selected span{background:var(--ink);color:var(--bg);font-weight:700}
-.day i{width:4px;height:4px;border-radius:50%}
-.day.has i{background:var(--gold)}
+.dots{display:flex;gap:3px;height:5px}
+.dots i,.key i{width:5px;height:5px;border-radius:50%;background:var(--ink)}
+.dots i.done,.key i.done{background:var(--gold)}
+.dots i.event,.key i.event{background:#6c6c74}
+.key{display:flex;justify-content:center;gap:18px;padding-top:8px;font-size:12px;color:var(--mute)}
+.key span{display:flex;align-items:center;gap:6px}
+.studied{color:var(--gold);font-weight:600}
+.section h2{min-width:0}
+.head-right{flex:none}
+.adder{scroll-margin-bottom:120px;padding-bottom:14px}
+.adder .plan{padding:0;border:0}
+.adder form{border:0;padding:0;min-height:48px}
+.adder form input[type=text]{min-height:44px}
+.adder .composer{padding:0 0 0 0}
+.kinds{margin-bottom:10px}
+.timefield{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:0 6px 0 14px;border-radius:12px;background:var(--raise);font-size:15px;color:var(--mute)}
+.timefield input{width:110px;text-align:right;color:var(--ink)}
+.event-form input[type=time]{width:104px}
+.upcoming{width:100%;text-align:left;min-height:60px}
+.upcoming span span{display:block}
 
 .stepper{display:flex;align-items:center;gap:8px}
 .stepper b{min-width:44px;text-align:right;font-weight:600}
