@@ -5,6 +5,8 @@ const LogSheet = (() => {
   const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const range = (n) => Array.from({ length: n }, (_, i) => i);
   let root = null;
+  // shades of the one accent, light and dark alternating so neighbours stay apart
+  const SHADES = ['#e6c96e', '#8a7840', '#f7eabc', '#5c5130', '#c2a852', '#a8986a'];
 
   function open({ subjects, last, origin, onLog, onClose }) {
     if (root) return;
@@ -105,9 +107,9 @@ const LogSheet = (() => {
     function buildSplit() {
       const p = state.picked;
       if (!p.length) { splitBox.innerHTML = '<div class="track"><div class="segs"></div></div><div class="legend"><span>No subject yet</span></div>'; return; }
-      splitBox.innerHTML = `<div class="track"><div class="segs">${p.map((n) => `<span class="seg" style="background:${subjects[n].color}"></span>`).join('')}</div>` +
+      splitBox.innerHTML = `<div class="track"><div class="segs">${p.map((n, i) => `<span class="seg" style="background:${SHADES[i]}"></span>`).join('')}</div>` +
         p.slice(1).map((n, i) => `<span class="handle" data-k="${i}" role="slider" tabindex="0" aria-label="Divide ${p[i]} and ${n}" aria-valuemin="0"></span>`).join('') + '</div>' +
-        `<div class="legend">${p.map((n) => `<span>${n} <b></b></span>`).join('')}</div>`;
+        `<div class="legend">${p.map((n, i) => `<span><i style="background:${SHADES[i]}"></i>${n} <b></b></span>`).join('')}</div>`;
       paintSplit();
     }
     // Moves the divider after subject k to a fraction of the whole line.
@@ -164,8 +166,8 @@ const LogSheet = (() => {
     function celebrate(parts, minutes, result) {
       const R = 88, C = 2 * Math.PI * R, gap = 17;
       let start = 0;
-      const arcs = parts.map((p) => {
-        const len = (p.m / minutes) * C, arc = { len: Math.max(0.5, len - gap), at: start + gap / 2, color: subjects[p.s].color };
+      const arcs = parts.map((p, i) => {
+        const len = (p.m / minutes) * C, arc = { len: Math.max(0.5, len - gap), at: start + gap / 2, color: SHADES[i] };
         start += len;
         return arc;
       });
@@ -179,7 +181,7 @@ const LogSheet = (() => {
         `<div class="reveal" role="status"><p class="earned">${result.earned ? `You made <b>€${result.earned}</b>` : 'No reward this time'}</p>` +
         `<p class="hint">${result.earned ? `€${result.pot} in your reward pot` : 'Sessions of 25 minutes or more earn money.'}</p>` +
         `<p class="sr">Logged ${fmt(minutes)}</p></div></div>` +
-        `<div class="sheet-foot reveal">${Haptics.wrap('<button class="primary cream" data-s="close" data-gap="130">Continue</button>')}</div>`;
+        `<div class="sheet-foot reveal">${Haptics.wrap('<button class="primary" data-s="close" data-gap="130">Continue</button>')}</div>`;
       const number = root.querySelector('.gold'), fills = [...root.querySelectorAll('.fill')], screen = root;
       const length = still() ? 0 : 1900;
       number.innerHTML = big(0);

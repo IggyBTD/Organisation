@@ -6,7 +6,7 @@ import WebKit
 import CoreHaptics
 
 private let home = URL(string: "https://iggybtd.github.io/Organisation/")!
-private let background = UIColor(red: 15 / 255, green: 13 / 255, blue: 11 / 255, alpha: 1)
+private let background = UIColor.black
 
 @main
 struct OrganisationApp: App {

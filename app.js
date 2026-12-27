@@ -195,7 +195,8 @@
   const tabButtons = TABS.map(([id, label, d]) =>
     `<button data-act="tab" data-id="${id}"><svg width="23" height="23" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg><span>${label}</span></button>`);
   tabButtons.splice(2, 0, `<span class="plus-slot">${Haptics.wrap('<button class="plus" data-act="plus" aria-label="Log a study session"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>')}</span>`);
-  nav.innerHTML = '<span class="lens" aria-hidden="true"></span>' + tabButtons.join('');
+  nav.innerHTML = '<svg class="shape" aria-hidden="true"><path></path></svg><span class="lens" aria-hidden="true"></span>' + tabButtons.join('');
+  const outline = nav.querySelector('.shape path');
   const lens = nav.querySelector('.lens');
   const tabs = [...nav.querySelectorAll('[data-act=tab]')];
   const current = () => TABS.findIndex(([id]) => id === ui.tab);
@@ -207,8 +208,47 @@
     lens.style.height = `${b.offsetHeight}px`;
     lens.style.translate = `${b.offsetLeft}px ${b.offsetTop}px`;
   }
+  /* The bar is a drawn outline. "pull" is how far one spot of it is being stretched. */
+  const pull = { x: 0, y: 0, vx: 0, vy: 0, at: 0 };
+  let wobble = 0;
+  function drawBar() {
+    const W = nav.offsetWidth, H = nav.offsetHeight, R = H / 2, flat = W - H;
+    if (flat <= 0) return;
+    const points = [], steps = Math.ceil(flat / 4);
+    const cap = (cx, from) => { for (let i = 1; i < 24; i++) { const t = from + (Math.PI * i) / 24; points.push([cx + R * Math.cos(t), R + R * Math.sin(t), Math.sin(t)]); } };
+    for (let i = 0; i <= steps; i++) points.push([R + (flat * i) / steps, 0, -1]);
+    cap(W - R, -Math.PI / 2);
+    for (let i = 0; i <= steps; i++) points.push([W - R - (flat * i) / steps, H, 1]);
+    cap(R, Math.PI / 2);
+    outline.setAttribute('d', `M${points.map(([x, y, ny]) => {
+      // up or down: only the edge being pushed bulges, around the container
+      const dip = pull.y * Math.exp(-((Math.abs(x - pull.at) / 50) ** 2.6)) * Math.max(0, ny * Math.sign(pull.y));
+      // past an end: only that end stretches out, thinning slightly
+      const near = pull.x ? Math.exp(-(((pull.x > 0 ? W - x : x) / 46) ** 2)) : 0;
+      const thin = (R - y) * Math.min(0.2, Math.abs(pull.x) / 130) * near;
+      return `${(x + pull.x * near).toFixed(1)} ${(y + dip + thin).toFixed(1)}`;
+    }).join('L')}Z`);
+  }
+  function springBack() {
+    cancelAnimationFrame(wobble);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { pull.x = pull.y = 0; drawBar(); return; }
+    pull.vx = pull.vy = 0;
+    let before = 0;
+    const step = (now) => {
+      const dt = before ? Math.min(0.032, (now - before) / 1000) : 0.016;
+      before = now;
+      // a loose spring, so it overshoots a couple of times before it rests
+      ['x', 'y'].forEach((k) => { pull[`v${k}`] += (-520 * pull[k] - 12 * pull[`v${k}`]) * dt; pull[k] += pull[`v${k}`] * dt; });
+      const moving = Math.abs(pull.x) + Math.abs(pull.y) > 0.2 || Math.abs(pull.vx) + Math.abs(pull.vy) > 5;
+      if (!moving) pull.x = pull.y = 0;
+      drawBar();
+      if (moving) wobble = requestAnimationFrame(step);
+    };
+    wobble = requestAnimationFrame(step);
+  }
   new ResizeObserver(() => {
     nav.classList.remove('ready');
+    drawBar();
     placeLens();
     requestAnimationFrame(() => requestAnimationFrame(() => nav.classList.add('ready')));
   }).observe(nav);
@@ -229,7 +269,6 @@
     const onLens = finger >= b[at] && finger <= b[at] + b[size];
     const tapped = tabs.indexOf(e.target.closest('button'));
     press = { tapped, id: e.pointerId, x: e.clientX, y: e.clientY, vertical, at, rect, grab: onLens ? finger - b[at] : b[size] / 2, pos: b[at], drag: false };
-    nav.classList.add('pressed');
     if (onLens) lens.classList.add('lifted');
   });
 
@@ -247,9 +286,16 @@
     const min = tabs[0][at], max = tabs[tabs.length - 1][at];
     const wanted = finger - press.grab;
     press.pos = Math.max(min, Math.min(max, wanted));
-    lens.style.translate = vertical ? `${tabs[0].offsetLeft}px ${press.pos}px` : `${press.pos}px ${tabs[0].offsetTop}px`;
-    // the whole bar gives way when the container is pushed down, up or past an end
-    if (!vertical) nav.style.translate = `${rubber(wanted - press.pos, 14)}px ${rubber(dy, 16)}px`;
+    if (vertical) {
+      lens.style.translate = `${tabs[0].offsetLeft}px ${press.pos}px`;
+    } else {
+      // the container can be pushed a little beyond the bar, and the bar stretches around it
+      const overX = rubber(wanted - press.pos, 10), overY = rubber(dy, 16);
+      lens.style.translate = `${press.pos + overX}px ${tabs[0].offsetTop + overY}px`;
+      cancelAnimationFrame(wobble);
+      Object.assign(pull, { x: overX * 1.3, y: overY * 1.5, at: press.pos + overX + lens.offsetWidth / 2 });
+      drawBar();
+    }
     const over = nearest(press.pos, at);
     if (over !== (press.over ?? current())) Haptics.play('tick');
     press.over = over;
@@ -260,9 +306,9 @@
     if (!press || e.pointerId !== press.id) return;
     const { drag, pos, at, tapped } = press;
     press = null;
-    nav.classList.remove('pressed', 'dragging');
+    nav.classList.remove('dragging');
     lens.classList.remove('lifted');
-    nav.style.translate = '';
+    if (drag) springBack();
     tabs.forEach((b) => b.classList.remove('over'));
     const cancelled = e.type === 'pointercancel';
     if (!drag && (cancelled || tapped < 0)) return;
