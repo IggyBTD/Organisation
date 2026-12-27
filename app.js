@@ -2,12 +2,12 @@
 (() => {
   const KEY = 'organisation.v1';
   const SUBJECTS = {
-    Maths: { color: '#0a64c9', d: 'M18 7V5H6l7 7-7 7h12v-2' },
-    Physics: { color: '#7b3fa8', d: 'M3 12a9 3.6 0 1 0 18 0a9 3.6 0 1 0-18 0M7.5 4.2a9 3.6 60 1 0 9 15.6a9 3.6 60 1 0-9-15.6M16.5 4.2a9 3.6 120 1 0-9 15.6a9 3.6 120 1 0 9-15.6M12 11.5v1' },
-    Spanish: { color: '#b3362c', d: 'M4 5h16v11h-9l-5 4v-4H4z' },
-    Economics: { color: '#146c7e', d: 'M4 17l6-6 4 4 6-7M14 8h6v6' },
-    'Computer Science': { color: '#4745a8', d: 'M8 7l-5 5 5 5M16 7l5 5-5 5' },
-    English: { color: '#96285a', d: 'M12 7C9.5 5 6.5 5 4 6v13c2.5-1 5.5-1 8 1 2.5-2 5.5-2 8-1V6c-2.5-1-5.5-1-8 1v12' }
+    Maths: { color: '#7d97cc', d: 'M18 7V5H6l7 7-7 7h12v-2' },
+    Physics: { color: '#a98bc6', d: 'M3 12a9 3.6 0 1 0 18 0a9 3.6 0 1 0-18 0M7.5 4.2a9 3.6 60 1 0 9 15.6a9 3.6 60 1 0-9-15.6M16.5 4.2a9 3.6 120 1 0-9 15.6a9 3.6 120 1 0 9-15.6M12 11.5v1' },
+    Spanish: { color: '#d27d6b', d: 'M4 5h16v11h-9l-5 4v-4H4z' },
+    Economics: { color: '#93b56d', d: 'M4 17l6-6 4 4 6-7M14 8h6v6' },
+    'Computer Science': { color: '#6fb3b0', d: 'M8 7l-5 5 5 5M16 7l5 5-5 5' },
+    English: { color: '#cf85a5', d: 'M12 7C9.5 5 6.5 5 4 6v13c2.5-1 5.5-1 8 1 2.5-2 5.5-2 8-1V6c-2.5-1-5.5-1-8 1v12' }
   };
   const NAMES = Object.keys(SUBJECTS);
   const TABS = [
@@ -21,7 +21,7 @@
   const fresh = () => ({
     v: 1, name: '', goalMin: 180, vaultStart: 0,
     targets: { Maths: 10, Physics: 7, Spanish: 1, Economics: 3, 'Computer Science': 3, English: 2 },
-    items: [], events: []
+    items: [], events: [], last: { min: 30, picked: ['Maths'] }
   });
   const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
   const num = (v, fallback) => (Number.isFinite(v) && v >= 0 ? v : fallback);
@@ -36,8 +36,10 @@
     d.items = raw.items.filter((i) => i && (i.type === 'task' || i.type === 'study')).map((i) => ({
       id: String(i.id), type: i.type, name: String(i.name || '').slice(0, 120),
       subject: NAMES.includes(i.subject) ? i.subject : NAMES[0],
-      min: num(i.min, 0), done: isDate(i.done) ? i.done : null, marked: !!i.marked
+      min: num(i.min, 0), done: isDate(i.done) ? i.done : null, marked: !!i.marked, latent: !!i.latent,
+      parts: Array.isArray(i.parts) ? i.parts.filter((p) => p && NAMES.includes(p.s) && num(p.m, 0) > 0).map((p) => ({ s: p.s, m: p.m })) : []
     }));
+    if (raw.last && Array.isArray(raw.last.picked)) d.last = { min: Math.min(779, Math.floor(num(raw.last.min, 30))), picked: raw.last.picked.filter((n) => NAMES.includes(n)) };
     d.events = raw.events.filter((e) => e && isDate(e.date)).map((e) => ({
       id: String(e.id), date: e.date, name: String(e.name || '').slice(0, 120),
       time: /^\d{2}:\d{2}$/.test(e.time) ? e.time : ''
@@ -71,6 +73,14 @@
   const note = (t) => `<span class="note">${t}</span>`;
 
   const studyDone = () => data.items.filter((i) => i.type === 'study' && i.done);
+  // A session can be split between subjects; planned blocks have just one.
+  const partsOf = (i) => (i.parts && i.parts.length ? i.parts : [{ s: i.subject, m: i.min }]);
+  const minutesOn = (list, n) => list.reduce((a, i) => a + partsOf(i).reduce((b, p) => b + (p.s === n ? p.m : 0), 0), 0);
+  const thisWeek = () => {
+    const monday = new Date(); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    const from = key(monday), to = today();
+    return studyDone().filter((i) => i.done >= from && i.done <= to);
+  };
   const pot = () => studyDone().reduce((a, i) => a + (i.marked ? eur(i.min) : 0), 0);
   const eventsOn = (date) => data.events.filter((e) => e.date === date).sort((a, b) => a.time.localeCompare(b.time));
   const passed = (e) => {
@@ -84,10 +94,8 @@
   function home() {
     const t = today();
     const todayMin = sum(studyDone().filter((i) => i.done === t));
-    const monday = new Date(); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-    const from = key(monday);
-    const week = studyDone().filter((i) => i.done >= from && i.done <= t);
-    const subjects = NAMES.map((n) => ({ n, min: sum(week.filter((i) => i.subject === n)) })).sort((a, b) => b.min - a.min);
+    const week = thisWeek();
+    const subjects = NAMES.map((n) => ({ n, min: minutesOn(week, n) })).sort((a, b) => b.min - a.min);
     const events = eventsOn(t);
     const items = data.items.filter((i) => !i.done || i.done === t);
     const open = items.filter((i) => !i.done);
@@ -106,7 +114,7 @@
     const remove = (kind, id, name) => (ui.editing ? `<button class="icon-btn" data-act="remove-${kind}" data-id="${esc(id)}" aria-label="Remove ${esc(name)}">${svg(CROSS, 16)}</button>` : '');
     const itemRow = (i) => `<div class="row ${i.done ? 'done' : ''}">` +
       `<button class="check" role="checkbox" aria-checked="${!!i.done}" aria-label="${esc(i.name)}" data-act="toggle" data-id="${esc(i.id)}"><span>${svg(CHECK, 14, 3)}</span></button>` +
-      `<div class="grow"><div class="name">${esc(i.name)}</div><div class="small">${i.type === 'study' ? `Study block, ${fmt(i.min)}` : 'To-do'}</div></div>` +
+      `<div class="grow"><div class="name">${esc(i.name)}</div><div class="small">${i.type !== 'study' ? 'To-do' : (i.parts && i.parts.length > 1 ? i.parts.map((p) => `${p.s} ${fmt(p.m)}`).join(', ') : `Study block, ${fmt(i.min)}`) + (i.latent ? ', Latent' : '')}</div></div>` +
       (i.type === 'study' && i.done && !ui.editing ? `<button class="pill" data-act="mark" data-id="${esc(i.id)}" aria-pressed="${i.marked}" aria-label="${i.marked ? 'Marked, remove reward' : 'Mark for reward'}"><span>${i.marked ? `+€${eur(i.min)}` : 'Mark'}</span></button>` : '') +
       remove('item', i.id, i.name) + '</div>';
     const eventRow = (e) => `<div class="row event ${passed(e) ? 'done' : ''}"><span class="time">${e.time || 'Today'}</span><div class="grow"><div class="name">${esc(e.name)}</div></div>${remove('event', e.id, e.name)}</div>`;
@@ -150,7 +158,7 @@
 
   function allTime() {
     const done = studyDone();
-    const totals = NAMES.map((n) => ({ n, min: sum(done.filter((i) => i.subject === n)) })).sort((a, b) => b.min - a.min);
+    const totals = NAMES.map((n) => ({ n, min: minutesOn(done, n) })).sort((a, b) => b.min - a.min);
     const top = totals[0].min || 1;
     const all = sum(done);
     return `<h1 class="big">${Math.floor(all / 60)}h ${all % 60}m</h1><div class="small" style="margin-top:8px">studied in total</div>` +
@@ -184,10 +192,12 @@
   const nav = document.getElementById('nav');
 
   /* ---------- tab bar ---------- */
-  nav.innerHTML = '<span class="lens" aria-hidden="true"></span>' + TABS.map(([id, label, d]) =>
-    `<button data-act="tab" data-id="${id}"><svg width="23" height="23" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg><span>${label}</span></button>`).join('');
+  const tabButtons = TABS.map(([id, label, d]) =>
+    `<button data-act="tab" data-id="${id}"><svg width="23" height="23" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg><span>${label}</span></button>`);
+  tabButtons.splice(2, 0, `<span class="plus-slot">${Haptics.wrap('<button class="plus" data-act="plus" aria-label="Log a study session"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>')}</span>`);
+  nav.innerHTML = '<span class="lens" aria-hidden="true"></span>' + tabButtons.join('');
   const lens = nav.querySelector('.lens');
-  const tabs = [...nav.querySelectorAll('button')];
+  const tabs = [...nav.querySelectorAll('[data-act=tab]')];
   const current = () => TABS.findIndex(([id]) => id === ui.tab);
   let press = null, swallowClick = false;
 
@@ -209,7 +219,7 @@
   const nearest = (pos, at) => tabs.reduce((best, b, i) => (Math.abs(b[at] - pos) < Math.abs(tabs[best][at] - pos) ? i : best), 0);
 
   nav.addEventListener('pointerdown', (e) => {
-    if (press || !e.isPrimary || e.button !== 0) return;
+    if (press || !e.isPrimary || e.button !== 0 || e.target.closest('.plus-slot')) return;
     const vertical = getComputedStyle(nav).flexDirection === 'column';
     const at = vertical ? 'offsetTop' : 'offsetLeft';
     const size = vertical ? 'offsetHeight' : 'offsetWidth';
@@ -241,6 +251,8 @@
     // the whole bar gives way when the container is pushed down, up or past an end
     if (!vertical) nav.style.translate = `${rubber(wanted - press.pos, 14)}px ${rubber(dy, 16)}px`;
     const over = nearest(press.pos, at);
+    if (over !== (press.over ?? current())) Haptics.play('tick');
+    press.over = over;
     tabs.forEach((b, i) => b.classList.toggle('over', i === over));
   });
 
@@ -255,6 +267,7 @@
     const cancelled = e.type === 'pointercancel';
     if (!drag && (cancelled || tapped < 0)) return;
     swallowClick = true;
+    if (!cancelled) Haptics.play(drag ? 'tick' : 'double', { gap: 100 });
     setTimeout(() => { swallowClick = false; }, 50);
     const i = cancelled ? current() : drag ? nearest(pos, at) : tapped;
     if (drag && i === current()) placeLens(); else actions.tab(TABS[i][0]);
@@ -274,7 +287,23 @@
 
   /* ---------- actions ---------- */
   const find = (id) => data.items.find((i) => i.id === id);
+  function logSession({ min, parts, latent }) {
+    data.items.push({ id: uid(), type: 'study', name: parts.map((p) => p.s).join(' + '), subject: parts[0].s, min, parts, latent, done: today(), marked: true });
+    data.last = { min, picked: parts.map((p) => p.s) };
+    ui.tab = 'home';
+    ui.editing = false;
+    commit();
+    main.scrollTo(0, 0);
+    return { earned: eur(min), pot: pot(), week: sum(thisWeek()) };
+  }
   const actions = {
+    plus: (id, el) => {
+      const r = el.getBoundingClientRect();
+      LogSheet.open({
+        subjects: SUBJECTS, last: data.last, origin: { x: r.x + r.width / 2, y: r.y + r.height / 2 },
+        onLog: logSession, onClose: () => { render(); el.focus({ preventScroll: true }); }
+      });
+    },
     tab: (id) => { ui.tab = id; ui.editing = false; if (id === 'calendar') { ui.selected = today(); ui.month = today().slice(0, 7); } render(); main.scrollTo(0, 0); },
     jump: () => document.getElementById('todo').scrollIntoView({ behavior: 'smooth' }),
     edit: () => { ui.editing = !ui.editing; render(); },
@@ -296,9 +325,11 @@
       commit();
     },
     export: () => {
+      const name = `organisation-backup-${today()}.json`, text = JSON.stringify(data, null, 2);
+      if (Haptics.bridge) { Haptics.bridge.postMessage({ type: 'export', name, text }); return; }
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-      a.download = `organisation-backup-${today()}.json`;
+      a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+      a.download = name;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     }

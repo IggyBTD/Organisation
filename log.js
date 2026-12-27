@@ -1,0 +1,233 @@
+'use strict';
+// The log screen (three wheels, subject split) and the "session logged" screen.
+const LogSheet = (() => {
+  const fmt = (m) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`);
+  const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const range = (n) => Array.from({ length: n }, (_, i) => i);
+  let root = null;
+
+  function open({ subjects, last, origin, onLog, onClose }) {
+    if (root) return;
+    const names = Object.keys(subjects);
+    const state = {
+      h: Math.floor(last.min / 60), tens: Math.floor((last.min % 60) / 10), ones: last.min % 10,
+      picked: names.filter((n) => last.picked.includes(n)), w: {}, latent: false
+    };
+    const total = () => state.h * 60 + state.tens * 10 + state.ones;
+    const even = () => { state.picked.forEach((n) => { state.w[n] = 1 / state.picked.length; }); };
+    even();
+
+    // Whole minutes per subject that always add up to the total.
+    function shares() {
+      const t = total(), raw = state.picked.map((n) => state.w[n] * t), out = raw.map((v) => Math.floor(v + 1e-6));
+      let left = t - out.reduce((a, b) => a + b, 0);
+      raw.map((v, i) => [v - out[i], i]).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { if (left > 0) { out[i] += 1; left -= 1; } });
+      return out;
+    }
+
+    const wheel = (id, count, label, pad) => `<div class="wheel" data-w="${id}" role="spinbutton" tabindex="0" aria-label="${label}" aria-valuemin="0" aria-valuemax="${count - 1}">` +
+      `${pad}${range(count).map((i) => `<div class="num" data-i="${i}" aria-hidden="true">${i}</div>`).join('')}${pad}</div>`;
+    const space = '<div class="pad"></div><div class="pad"></div>';
+
+    root = document.createElement('div');
+    root.id = 'sheet';
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-modal', 'true');
+    root.setAttribute('aria-label', 'Log a study session');
+    root.style.setProperty('--ox', `${origin.x}px`);
+    root.style.setProperty('--oy', `${origin.y}px`);
+    root.innerHTML =
+      '<div class="sheet-body"><header>' +
+      Haptics.wrap('<button class="round" data-s="close" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>') +
+      '<h2>Log session</h2><span class="spacer"></span></header>' +
+      `<div class="wheels"><div class="band"></div>${wheel('h', 13, 'Hours', space)}<span class="unit">h</span>` +
+      `${wheel('tens', 6, 'Minutes, tens', space)}${wheel('ones', 10, 'Minutes, ones', space)}<span class="unit">m</span></div>` +
+      `<div class="chips" role="group" aria-label="Subjects">${names.map((n) => Haptics.wrap(`<button class="chip" data-s="subject" data-n="${n}"><i style="background:${subjects[n].color}"></i>${n}</button>`)).join('')}</div>` +
+      '<div class="split"></div></div><div class="sheet-foot">' +
+      Haptics.wrap('<button class="latent" data-s="latent" aria-pressed="false">Tie to Latent session</button>') +
+      Haptics.wrap('<button class="primary" data-s="log" data-gap="130">Log session</button>') +
+      '</div>';
+    document.body.appendChild(root);
+    document.getElementById('main').inert = true;
+    document.getElementById('nav').inert = true;
+
+    const q = (s) => root.querySelector(s);
+    const splitBox = q('.split'), logButton = q('[data-s=log]');
+
+    /* ---------- wheels ---------- */
+    root.querySelectorAll('.wheel').forEach((el) => {
+      const id = el.dataset.w, nums = [...el.querySelectorAll('.num')];
+      const step = () => nums[0].offsetHeight;
+      let frame = 0;
+      function shape() {
+        frame = 0;
+        const at = el.scrollTop / step();
+        nums.forEach((n, i) => {
+          const d = Math.max(-2.5, Math.min(2.5, i - at));
+          n.style.transform = `perspective(420px) rotateX(${-d * 24}deg) scale(${1 - Math.min(Math.abs(d), 2) * 0.14})`;
+          n.style.opacity = Math.max(0.08, 1 - Math.abs(d) * 0.46);
+        });
+      }
+      el.scrollTop = state[id] * step();
+      el.setAttribute('aria-valuenow', state[id]);
+      shape();
+      el.addEventListener('scroll', () => {
+        if (!frame) frame = requestAnimationFrame(shape);
+        const i = Math.max(0, Math.min(nums.length - 1, Math.round(el.scrollTop / step())));
+        if (i === state[id]) return;
+        state[id] = i;
+        el.setAttribute('aria-valuenow', i);
+        Haptics.play('tick');
+        refresh();
+      }, { passive: true });
+      const go = (i) => el.scrollTo({ top: i * step(), behavior: still() ? 'auto' : 'smooth' });
+      el.addEventListener('click', (e) => { if (e.target.dataset.i) go(Number(e.target.dataset.i)); });
+      el.addEventListener('keydown', (e) => {
+        const d = { ArrowUp: 1, ArrowDown: -1 }[e.key];
+        if (d) { e.preventDefault(); go(state[id] + d); }
+      });
+    });
+
+    /* ---------- split line ---------- */
+    function paintSplit() {
+      const mins = shares();
+      let sum = 0;
+      splitBox.querySelectorAll('.seg').forEach((s, i) => { s.style.flexGrow = state.w[state.picked[i]]; });
+      splitBox.querySelectorAll('.handle').forEach((h, i) => {
+        sum += state.w[state.picked[i]];
+        h.style.left = `${sum * 100}%`;
+        h.setAttribute('aria-valuenow', Math.round(sum * total()));
+      });
+      splitBox.querySelectorAll('.legend b').forEach((b, i) => { b.textContent = fmt(mins[i]); });
+    }
+    function buildSplit() {
+      const p = state.picked;
+      if (!p.length) { splitBox.innerHTML = '<p class="hint">Pick at least one subject.</p>'; return; }
+      splitBox.innerHTML = `<div class="track"><div class="segs">${p.map((n) => `<span class="seg" style="background:${subjects[n].color}"></span>`).join('')}</div>` +
+        p.slice(1).map((n, i) => `<span class="handle" data-k="${i}" role="slider" tabindex="0" aria-label="Divide ${p[i]} and ${n}" aria-valuemin="0"></span>`).join('') + '</div>' +
+        `<div class="legend">${p.map((n) => `<span><i style="background:${subjects[n].color}"></i>${n} <b></b></span>`).join('')}</div>` +
+        (p.length > 1 ? '<p class="hint">Drag the circles to set each share.</p>' : '');
+      paintSplit();
+    }
+    // Moves the divider after subject k to a fraction of the whole line.
+    function cut(k, frac) {
+      const t = total();
+      if (!t) return;
+      const a = state.picked[k], b = state.picked[k + 1];
+      const left = state.picked.slice(0, k).reduce((s, n) => s + state.w[n], 0);
+      const right = left + state.w[a] + state.w[b];
+      const min = Math.min((right - left) / 2, Math.max(1 / t, 0.04));
+      const next = Math.max(left + min, Math.min(right - min, Math.round(frac * t) / t));
+      const before = Math.round((left + state.w[a]) * t / 5);
+      state.w[a] = next - left;
+      state.w[b] = right - next;
+      if (Math.round(next * t / 5) !== before) Haptics.play('tick');
+      paintSplit();
+    }
+    splitBox.addEventListener('pointerdown', (e) => {
+      const handle = e.target.closest('.handle');
+      if (!handle) return;
+      e.preventDefault();
+      handle.setPointerCapture(e.pointerId);
+      const box = splitBox.querySelector('.track').getBoundingClientRect();
+      const move = (ev) => cut(Number(handle.dataset.k), (ev.clientX - box.left) / box.width);
+      const end = () => { ['pointermove', 'pointerup', 'pointercancel'].forEach((t, i) => handle.removeEventListener(t, i ? end : move)); };
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', end);
+      handle.addEventListener('pointercancel', end);
+    });
+    splitBox.addEventListener('keydown', (e) => {
+      const handle = e.target.closest('.handle'), d = { ArrowRight: 5, ArrowLeft: -5 }[e.key];
+      if (handle && d && total()) { e.preventDefault(); cut(Number(handle.dataset.k), (Number(handle.getAttribute('aria-valuenow')) + d) / total()); }
+    });
+
+    function refresh() {
+      logButton.disabled = !total() || !state.picked.length;
+      root.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', state.picked.includes(c.dataset.n)));
+      paintSplit();
+    }
+
+    function close() {
+      const sheet = root;
+      root = null;
+      document.getElementById('main').inert = false;
+      document.getElementById('nav').inert = false;
+      sheet.classList.remove('open');
+      setTimeout(() => sheet.remove(), still() ? 0 : 380);
+      onClose();
+    }
+
+    /* ---------- session logged ---------- */
+    function celebrate(parts, minutes, result) {
+      const R = 88, C = 2 * Math.PI * R, gap = 17;
+      let start = 0;
+      const arcs = parts.map((p) => {
+        const len = (p.m / minutes) * C, arc = { len: Math.max(0.5, len - gap), at: start + gap / 2, color: subjects[p.s].color };
+        start += len;
+        return arc;
+      });
+      const big = (m) => (m < 60 ? `${m}<small>m</small>` : `${Math.floor(m / 60)}<small>h</small> ${m % 60}<small>m</small>`);
+      root.classList.add('logged');
+      root.innerHTML = '<div class="result"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true">' +
+        arcs.map((a) => `<circle cx="100" cy="100" r="${R}" class="ghost" stroke-dasharray="${a.len} ${C}" stroke-dashoffset="${-a.at}"/>`).join('') +
+        arcs.map((a) => `<circle cx="100" cy="100" r="${R}" class="fill" style="stroke:${a.color}" stroke-dasharray="0 ${C}" stroke-dashoffset="${-a.at}"/>`).join('') +
+        '</svg><div class="inside"><p class="kicker">Session logged</p><p class="gold" aria-hidden="true"></p>' +
+        `<p class="week">This week <b>${fmt(result.week)}</b></p></div></div>` +
+        `<div class="reveal" role="status"><p class="earned">${result.earned ? `You made <b>€${result.earned}</b>` : 'No reward this time'}</p>` +
+        `<p class="hint">${result.earned ? `€${result.pot} in your reward pot` : 'Sessions of 25 minutes or more earn money.'}</p>` +
+        `<p class="sr">Logged ${fmt(minutes)}</p></div></div>` +
+        `<div class="sheet-foot reveal">${Haptics.wrap('<button class="primary cream" data-s="close" data-gap="130">Continue</button>')}</div>`;
+      const number = root.querySelector('.gold'), fills = [...root.querySelectorAll('.fill')], screen = root;
+      const length = still() ? 0 : 1900;
+      number.innerHTML = big(0);
+      let began = 0;
+      function tick(now) {
+        if (root !== screen) return;
+        began = began || now;
+        const p = length ? Math.min(1, (now - began) / length) : 1;
+        const e = p < 0.5 ? 4 * p * p * p : 1 - ((-2 * p + 2) ** 3) / 2;
+        number.innerHTML = big(Math.round(minutes * e));
+        fills.forEach((f, i) => f.setAttribute('stroke-dasharray', `${arcs[i].len * e} ${C}`));
+        if (p < 1) { requestAnimationFrame(tick); return; }
+        Haptics.play('thud');
+        screen.classList.add('shown');
+        screen.querySelector('[data-s=close]').focus({ preventScroll: true });
+      }
+      // let the button's double tap finish before the buzz starts to grow
+      setTimeout(() => {
+        if (root !== screen) return;
+        Haptics.play('rise', { ms: length });
+        requestAnimationFrame(tick);
+      }, still() ? 0 : 320);
+    }
+
+    root.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-s]');
+      if (!b) return;
+      const s = b.dataset.s;
+      if (s === 'close') close();
+      if (s === 'latent') { state.latent = !state.latent; b.setAttribute('aria-pressed', state.latent); }
+      if (s === 'subject') {
+        const n = b.dataset.n;
+        state.picked = names.filter((x) => (x === n ? !state.picked.includes(n) : state.picked.includes(x)));
+        even();
+        buildSplit();
+        refresh();
+      }
+      if (s === 'log' && !b.disabled) {
+        const mins = shares(), minutes = total();
+        const parts = state.picked.map((n, i) => ({ s: n, m: mins[i] })).filter((p) => p.m > 0);
+        celebrate(parts, minutes, onLog({ min: minutes, parts, latent: state.latent }));
+      }
+    });
+    root.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+
+    buildSplit();
+    refresh();
+    void root.offsetWidth;
+    root.classList.add('open');
+    q('[data-s=close]').focus({ preventScroll: true });
+  }
+
+  return { open };
+})();
