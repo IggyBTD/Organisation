@@ -183,18 +183,99 @@
   const main = document.getElementById('main');
   const nav = document.getElementById('nav');
 
+  /* ---------- tab bar ---------- */
+  nav.innerHTML = '<span class="lens" aria-hidden="true"></span>' + TABS.map(([id, label, d]) =>
+    `<button data-act="tab" data-id="${id}"><svg width="23" height="23" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg><span>${label}</span></button>`).join('');
+  const lens = nav.querySelector('.lens');
+  const tabs = [...nav.querySelectorAll('button')];
+  const current = () => TABS.findIndex(([id]) => id === ui.tab);
+  let press = null, swallowClick = false;
+
+  function placeLens() {
+    const b = tabs[current()];
+    lens.style.width = `${b.offsetWidth}px`;
+    lens.style.height = `${b.offsetHeight}px`;
+    lens.style.translate = `${b.offsetLeft}px ${b.offsetTop}px`;
+  }
+  new ResizeObserver(() => {
+    nav.classList.remove('ready');
+    placeLens();
+    requestAnimationFrame(() => requestAnimationFrame(() => nav.classList.add('ready')));
+  }).observe(nav);
+
+  // Resistance that grows the further you pull, never more than max.
+  const rubber = (d, max) => max * Math.tanh(d / (max * 4));
+  // The tab holding more than half of the container.
+  const nearest = (pos, at) => tabs.reduce((best, b, i) => (Math.abs(b[at] - pos) < Math.abs(tabs[best][at] - pos) ? i : best), 0);
+
+  nav.addEventListener('pointerdown', (e) => {
+    if (press || !e.isPrimary || e.button !== 0) return;
+    const vertical = getComputedStyle(nav).flexDirection === 'column';
+    const at = vertical ? 'offsetTop' : 'offsetLeft';
+    const size = vertical ? 'offsetHeight' : 'offsetWidth';
+    const rect = nav.getBoundingClientRect();
+    const finger = (vertical ? e.clientY - rect.top : e.clientX - rect.left);
+    const b = tabs[current()];
+    const onLens = finger >= b[at] && finger <= b[at] + b[size];
+    const tapped = tabs.indexOf(e.target.closest('button'));
+    press = { tapped, id: e.pointerId, x: e.clientX, y: e.clientY, vertical, at, rect, grab: onLens ? finger - b[at] : b[size] / 2, pos: b[at], drag: false };
+    nav.classList.add('pressed');
+    if (onLens) lens.classList.add('lifted');
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!press || e.pointerId !== press.id) return;
+    const dx = e.clientX - press.x, dy = e.clientY - press.y;
+    if (!press.drag) {
+      if (Math.hypot(dx, dy) < 6) return;
+      press.drag = true;
+      nav.classList.add('dragging');
+      lens.classList.add('lifted');
+    }
+    const { vertical, at, rect } = press;
+    const finger = vertical ? e.clientY - rect.top : e.clientX - rect.left;
+    const min = tabs[0][at], max = tabs[tabs.length - 1][at];
+    const wanted = finger - press.grab;
+    press.pos = Math.max(min, Math.min(max, wanted));
+    lens.style.translate = vertical ? `${tabs[0].offsetLeft}px ${press.pos}px` : `${press.pos}px ${tabs[0].offsetTop}px`;
+    // the whole bar gives way when the container is pushed down, up or past an end
+    if (!vertical) nav.style.translate = `${rubber(wanted - press.pos, 14)}px ${rubber(dy, 16)}px`;
+    const over = nearest(press.pos, at);
+    tabs.forEach((b, i) => b.classList.toggle('over', i === over));
+  });
+
+  function release(e) {
+    if (!press || e.pointerId !== press.id) return;
+    const { drag, pos, at, tapped } = press;
+    press = null;
+    nav.classList.remove('pressed', 'dragging');
+    lens.classList.remove('lifted');
+    nav.style.translate = '';
+    tabs.forEach((b) => b.classList.remove('over'));
+    const cancelled = e.type === 'pointercancel';
+    if (!drag && (cancelled || tapped < 0)) return;
+    swallowClick = true;
+    setTimeout(() => { swallowClick = false; }, 50);
+    const i = cancelled ? current() : drag ? nearest(pos, at) : tapped;
+    if (drag && i === current()) placeLens(); else actions.tab(TABS[i][0]);
+  }
+  window.addEventListener('pointerup', release);
+  window.addEventListener('pointercancel', release);
+  // A drag must not also count as a tap on the tab it started on.
+  nav.addEventListener('click', (e) => { if (swallowClick) e.stopPropagation(); }, true);
+
   function render() {
     main.className = ui.tab === 'home' ? 'wide' : '';
     main.innerHTML = (saveFailed ? '<p role="alert">This browser is blocking storage, so changes will be lost when you close the app.</p>' : '') + VIEWS[ui.tab]();
-    nav.innerHTML = TABS.map(([id, label, d]) =>
-      `<button data-act="tab" data-id="${id}" ${id === ui.tab ? 'aria-current="page"' : ''}><svg width="23" height="23" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg><span>${label}</span></button>`).join('');
+    tabs.forEach((b, i) => (i === current() ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+    if (!press || !press.drag) placeLens();
   }
   const commit = () => { save(); render(); };
 
   /* ---------- actions ---------- */
   const find = (id) => data.items.find((i) => i.id === id);
   const actions = {
-    tab: (id) => { ui.tab = id; ui.editing = false; if (id === 'calendar') { ui.selected = today(); ui.month = today().slice(0, 7); } render(); window.scrollTo(0, 0); },
+    tab: (id) => { ui.tab = id; ui.editing = false; if (id === 'calendar') { ui.selected = today(); ui.month = today().slice(0, 7); } render(); main.scrollTo(0, 0); },
     jump: () => document.getElementById('todo').scrollIntoView({ behavior: 'smooth' }),
     edit: () => { ui.editing = !ui.editing; render(); },
     toggle: (id) => { const i = find(id); if (!i) return; i.done = i.done ? null : today(); if (!i.done) i.marked = false; commit(); },
