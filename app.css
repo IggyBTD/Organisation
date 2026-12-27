@@ -82,9 +82,6 @@ h2{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em}
 .segmented button{flex:1 0 auto;white-space:nowrap;padding:0 4px;min-height:40px;border-radius:9px;font-size:14px;font-weight:600;color:var(--mute);transition:background-color .15s,color .15s}
 .segmented button[aria-pressed=true]{background:#3a3a40;color:var(--ink)}
 .text-btn{min-height:44px;min-width:44px;font-size:15px;font-weight:600}
-.pill{min-height:44px;display:flex;align-items:center}
-.pill span{background:var(--raise);border-radius:20px;padding:4px 12px;font-size:13px;font-weight:600}
-.pill[aria-pressed=true] span{color:var(--gold)}
 .icon-btn{flex:none;width:44px;height:44px;display:flex;align-items:center;justify-content:center}
 
 form{display:flex;align-items:center;gap:8px;min-height:60px}
@@ -227,6 +224,14 @@ input[type=time]{flex:none;width:112px;border-radius:12px;background:var(--raise
 .shown .reveal{opacity:1;visibility:visible;translate:0 0}
 .shown .gold{animation:land .5s cubic-bezier(.3,1.8,.5,1)}
 @keyframes land{40%{transform:scale(1.14)}}
+.streak{margin-top:10px;font-size:15px;font-weight:600;color:var(--gold)}
+.gains{color:var(--gold);font-weight:600;margin-top:4px}
+.figure{font-weight:600}
+.block{display:block}
+.fine{margin:8px 4px 0}
+form.stack{flex-direction:column;align-items:stretch;gap:10px;padding:12px 0}
+form.stack input.box,.stack input[type=text].box{flex:none;width:100%;min-height:48px;padding:0 14px;border-radius:12px;background:var(--raise)}
+form.stack{scroll-margin-bottom:120px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 
 @media (max-height:740px){
@@ -254,3 +259,4 @@ input[type=time]{flex:none;width:112px;border-radius:12px;background:var(--raise
   .columns{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:24px;align-items:start}
 }
 @media (prefers-reduced-motion:reduce){*,#sheet,#sheet.open{transition:none!important;animation:none!important}}
+@media (max-width:360px){.stepper{gap:6px}.stepper .icon-btn{min-width:36px;width:36px}.row .grow.name{font-size:14px}}

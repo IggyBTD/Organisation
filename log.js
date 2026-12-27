@@ -178,8 +178,9 @@ const LogSheet = (() => {
         arcs.map((a) => `<circle cx="100" cy="100" r="${R}" class="fill" style="stroke:${a.color}" stroke-dasharray="0 ${C}" stroke-dashoffset="${-a.at}"/>`).join('') +
         '</svg><div class="inside"><p class="kicker">Session logged</p><p class="gold" aria-hidden="true"></p>' +
         `<p class="week">This week <b>${fmt(result.week)}</b></p></div></div>` +
-        `<div class="reveal" role="status"><p class="earned">${result.earned ? `You made <b>€${result.earned}</b>` : 'No reward this time'}</p>` +
-        `<p class="hint">${result.earned ? `€${result.pot} in your reward pot` : 'Sessions of 25 minutes or more earn money.'}</p>` +
+        `<div class="reveal" role="status"><p class="earned">You made <b>${result.made}</b></p>` +
+        `<p class="hint">${result.line}</p>` +
+        (result.streak ? `<p class="streak">${result.streak} day streak</p>` : '') +
         `<p class="sr">Logged ${fmt(minutes)}</p></div></div>` +
         `<div class="sheet-foot reveal">${Haptics.wrap('<button class="primary" data-s="close" data-gap="130">Continue</button>')}</div>`;
       const number = root.querySelector('.gold'), fills = [...root.querySelectorAll('.fill')], screen = root;

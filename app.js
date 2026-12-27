@@ -19,7 +19,7 @@
 
   /* ---------- data ---------- */
   const fresh = () => ({
-    v: 1, name: '', goalMin: 180, vaultStart: 0,
+    v: 1, name: '', goalMin: 180, weekendMin: 270, vaultStart: 0, setAt: 0, payouts: [], gone: {},
     targets: { Maths: 10, Physics: 7, Spanish: 1, Economics: 3, 'Computer Science': 3, English: 2 },
     items: [], events: [], last: { min: 30, picked: ['Maths'] }
   });
@@ -31,19 +31,25 @@
     if (!raw || raw.v !== 1 || !Array.isArray(raw.items) || !Array.isArray(raw.events)) return null;
     d.name = String(raw.name || '').slice(0, 40);
     d.goalMin = num(raw.goalMin, 180) || 180;
+    d.weekendMin = num(raw.weekendMin, 270) || 270;
     d.vaultStart = num(raw.vaultStart, 0);
+    d.setAt = num(raw.setAt, 0);
+    Object.entries(raw.gone || {}).forEach(([id, t]) => { if (num(t, 0)) d.gone[id] = t; });
+    d.payouts = (Array.isArray(raw.payouts) ? raw.payouts : []).filter((p) => p && isDate(p.date) && num(p.cents, 0) > 0)
+      .map((p) => ({ id: String(p.id), date: p.date, cents: Math.round(p.cents), note: String(p.note || '').slice(0, 80), at: num(p.at, 0) }));
     NAMES.forEach((n) => { d.targets[n] = num(raw.targets && raw.targets[n], d.targets[n]) || d.targets[n]; });
     d.items = raw.items.filter((i) => i && (i.type === 'task' || i.type === 'study')).map((i) => ({
       id: String(i.id), type: i.type, name: String(i.name || '').slice(0, 120),
       subject: NAMES.includes(i.subject) ? i.subject : NAMES[0],
       min: num(i.min, 0), done: isDate(i.done) ? i.done : null, marked: !!i.marked, latent: !!i.latent,
       date: isDate(i.date) ? i.date : null, time: /^\d{2}:\d{2}$/.test(i.time) ? i.time : '',
-      parts: Array.isArray(i.parts) ? i.parts.filter((p) => p && NAMES.includes(p.s) && num(p.m, 0) > 0).map((p) => ({ s: p.s, m: p.m })) : []
+      parts: Array.isArray(i.parts) ? i.parts.filter((p) => p && NAMES.includes(p.s) && num(p.m, 0) > 0).map((p) => ({ s: p.s, m: p.m })) : [],
+      at: num(i.at, 0)
     }));
     if (raw.last && Array.isArray(raw.last.picked)) d.last = { min: Math.min(779, Math.floor(num(raw.last.min, 30))), picked: raw.last.picked.filter((n) => NAMES.includes(n)) };
     d.events = raw.events.filter((e) => e && isDate(e.date)).map((e) => ({
       id: String(e.id), date: e.date, name: String(e.name || '').slice(0, 120),
-      time: /^\d{2}:\d{2}$/.test(e.time) ? e.time : ''
+      time: /^\d{2}:\d{2}$/.test(e.time) ? e.time : '', at: num(e.at, 0)
     }));
     return d;
   }
@@ -52,9 +58,23 @@
   }
   let data = load();
   let saveFailed = false;
-  function save() {
+  const copy = (d) => JSON.parse(JSON.stringify(d));
+  let saved = copy(data);
+  function write() {
     try { localStorage.setItem(KEY, JSON.stringify(data)); saveFailed = false; } catch { saveFailed = true; }
+    saved = copy(data);
   }
+  // Stamps whatever changed since the last save, so two devices can tell which copy is newer.
+  function stamp() {
+    const now = Date.now();
+    ['items', 'events', 'payouts'].forEach((k) => {
+      const before = new Map(saved[k].map((r) => [r.id, JSON.stringify(r)]));
+      data[k].forEach((r) => { if (before.get(r.id) !== JSON.stringify(r)) r.at = now; before.delete(r.id); });
+      before.forEach((v, id) => { data.gone[id] = now; });
+    });
+    if (['name', 'goalMin', 'weekendMin', 'vaultStart', 'targets'].some((k) => JSON.stringify(saved[k]) !== JSON.stringify(data[k]))) data.setAt = now;
+  }
+  function save() { stamp(); write(); Sync.soon(); }
 
   /* ---------- helpers ---------- */
   const pad = (n) => String(n).padStart(2, '0');
@@ -62,7 +82,10 @@
   const today = () => key(new Date());
   const fromKey = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
   const fmt = (m) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`);
-  const eur = (m) => (m >= 90 ? 4 : m >= 45 ? 2 : m >= 25 ? 1 : 0);
+  // Pay climbs through the day: the first hour is worth little, the second more, every hour after that the most.
+  const RATES = [50, 150, 250]; // cents for the 1st hour, the 2nd, and each later one
+  const payFor = (m) => Math.round((Math.min(m, 60) * RATES[0] + Math.max(0, Math.min(m - 60, 60)) * RATES[1] + Math.max(0, m - 120) * RATES[2]) / 60);
+  const money = (c) => `${c < 0 ? '-' : ''}€${Math.abs(c) % 100 ? (Math.abs(c) / 100).toFixed(2) : Math.abs(c) / 100}`;
   const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const sum = (list) => list.reduce((a, i) => a + i.min, 0);
@@ -82,7 +105,22 @@
     const from = key(monday), to = today();
     return studyDone().filter((i) => i.done >= from && i.done <= to);
   };
-  const pot = () => studyDone().reduce((a, i) => a + (i.marked ? eur(i.min) : 0), 0);
+  const minutesByDay = () => studyDone().reduce((days, i) => days.set(i.done, (days.get(i.done) || 0) + i.min), new Map());
+  const earned = () => [...minutesByDay().values()].reduce((a, m) => a + payFor(m), 0);
+  const takenOut = () => data.payouts.reduce((a, p) => a + p.cents, 0);
+  const pot = () => earned() - takenOut();
+  const goalFor = (k) => ([0, 6].includes(fromKey(k).getDay()) ? data.weekendMin : data.goalMin);
+  const shiftDay = (k, n) => { const d = fromKey(k); d.setDate(d.getDate() + n); return key(d); };
+  // Days in a row that reached their goal. Today only breaks it once it is over.
+  function streaks() {
+    const days = minutesByDay();
+    const met = (k) => (days.get(k) || 0) >= goalFor(k);
+    let now = 0;
+    for (let k = met(today()) ? today() : shiftDay(today(), -1); met(k); k = shiftDay(k, -1)) now++;
+    let best = 0, run = 0, last = '';
+    [...days.keys()].filter(met).sort().forEach((k) => { run = last && shiftDay(last, 1) === k ? run + 1 : 1; last = k; best = Math.max(best, run); });
+    return { now, best };
+  }
   // An open item sits on its planned day. Undated or overdue ones move along with today.
   const dueOn = (i, day) => !i.done && (day === today() ? !i.date || i.date <= day : i.date === day && day > today());
   const byTime = (a, b) => (a.time || '99').localeCompare(b.time || '99');
@@ -93,7 +131,7 @@
   };
 
   /* ---------- views ---------- */
-  const ui = { tab: 'home', selected: today(), month: today().slice(0, 7), editing: false, planning: false, adding: false, kind: 'study', subject: NAMES[0], min: 45, time: '', draft: '', arrived: null };
+  const ui = { tab: 'home', selected: today(), month: today().slice(0, 7), editing: false, planning: false, adding: false, kind: 'study', subject: NAMES[0], min: 45, time: '', draft: '', arrived: null, taking: false, notice: '', repo: '', syncError: '', connecting: false };
 
   function home() {
     const t = today();
@@ -106,7 +144,8 @@
     const done = items.filter((i) => i.done);
     const total = items.length + events.length;
     const finished = done.length + events.filter(passed).length;
-    const toGo = data.goalMin - todayMin;
+    const goal = goalFor(t), toGo = goal - todayMin;
+    const streak = streaks().now;
 
     const subjectRows = subjects.map(({ n, min }) => {
       const target = data.targets[n] * 60, met = min >= target;
@@ -119,8 +158,9 @@
 
     return `<div class="hero"><h1 class="big" aria-label="Studied today: ${fmt(todayMin)}">${Math.floor(todayMin / 60)}h ${todayMin % 60}m</h1>` +
       `<button class="count" data-act="jump"><b>${finished}/${total}</b><span class="small">tasks &amp; events</span></button></div>` +
-      bar((todayMin / data.goalMin) * 100, 'day-bar') +
-      `<div class="caption small"><span>${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</span><span>${todayMin === 0 ? `Goal ${fmt(data.goalMin)}` : toGo > 0 ? `${fmt(toGo)} to ${fmt(data.goalMin)}` : `${fmt(data.goalMin)} goal met`}</span></div>` +
+      bar((todayMin / goal) * 100, 'day-bar') +
+      `<div class="caption small"><span>${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</span><span>${todayMin === 0 ? `Goal ${fmt(goal)}` : toGo > 0 ? `${fmt(toGo)} to ${fmt(goal)}` : `${fmt(goal)} goal met`}</span></div>` +
+      (streak || todayMin ? `<div class="caption small gains"><span>${streak ? `${streak} day streak` : ''}</span><span>${todayMin ? `${money(payFor(todayMin))} today` : ''}</span></div>` : '') +
       '<div class="columns"><div>' +
       section('This week', note(`${fmt(sum(week))} of ${NAMES.reduce((a, n) => a + data.targets[n], 0)}h`)) +
       `<div class="card">${subjectRows}</div></div><div id="todo">` +
@@ -130,7 +170,6 @@
   /* ---------- to do ---------- */
   const PLAN_MINUTES = [25, 45, 60, 90, 120];
   const CAL = 'M5 5h14v15H5zM5 10h14M9 3v4M15 3v4';
-  const EURO_MIN = 25;
 
   /* rows shared by the home list and the calendar */
   const removeButton = (kind, id, name) => (ui.editing ? `<button class="icon-btn remove" data-act="remove-${kind}" data-id="${esc(id)}" aria-label="Remove ${esc(name)}">${svg(CROSS, 16)}</button>` : '');
@@ -138,11 +177,9 @@
     const what = i.type !== 'study' ? '' : i.parts && i.parts.length > 1 ? i.parts.map((p) => `${p.s} ${fmt(p.m)}`).join(', ') : `${fmt(i.min)} study`;
     const line = [!i.done && i.time, what, i.latent && 'Latent'].filter(Boolean).join(', ');
     const dot = i.type === 'study' ? `<i class="dot" style="background:${SUBJECTS[i.subject].color}"></i>` : '';
-    const reward = i.type === 'study' && i.done && !ui.editing && i.min >= EURO_MIN ?
-      `<button class="pill" data-act="mark" data-id="${esc(i.id)}" aria-pressed="${i.marked}" aria-label="${i.marked ? `€${eur(i.min)} claimed, undo` : 'Claim reward'}"><span>${i.marked ? `+€${eur(i.min)}` : `Claim €${eur(i.min)}`}</span></button>` : '';
     return `<div class="row item ${i.done ? 'done' : ''} ${ui.arrived === i.id ? 'arrive' : ''}">` +
       `<span class="slot">${Haptics.wrap(`<button class="check" role="checkbox" aria-checked="${!!i.done}" aria-label="${esc(i.name)}" data-act="toggle" data-id="${esc(i.id)}"><span>${svg(CHECK, 15, 3.2)}</span></button>`)}</span>` +
-      `<div class="grow"><div class="name">${esc(i.name)}</div>${line ? `<div class="small">${dot}${line}</div>` : ''}</div>${reward}${removeButton('item', i.id, i.name)}</div>`;
+      `<div class="grow"><div class="name">${esc(i.name)}</div>${line ? `<div class="small">${dot}${line}</div>` : ''}</div>${removeButton('item', i.id, i.name)}</div>`;
   }
   const eventRow = (e, over) => `<div class="row item event ${over ? 'done' : ''}"><span class="slot glyph">${svg(CAL, 20, 1.8)}</span>` +
     `<div class="grow"><div class="name">${esc(e.name)}</div><div class="small">${e.time || 'All day'}</div></div>${removeButton('event', e.id, e.name)}</div>`;
@@ -239,9 +276,46 @@
     return `<h1 class="big">${Math.floor(all / 60)}h ${all % 60}m</h1><div class="small" style="margin-top:8px">studied in total</div>` +
       section('By subject') + `<div class="card">${totals.map(({ n, min }) =>
         `<div class="row">${tile(n)}<div class="grow"><div class="between"><span class="name">${n}</span><span class="small">${fmt(min)}</span></div>${bar((min / top) * 100, 'sub-bar')}</div></div>`).join('')}</div>` +
-      section('Rewards') + '<div class="card">' +
-      `<div class="row between"><span class="name">Reward pot</span><span class="money">€${pot()}</span></div>` +
-      (data.vaultStart ? `<div class="row between"><span class="name">Left in the vault</span><span class="money">€${Math.max(0, data.vaultStart - pot())}</span></div>` : '') + '</div>';
+      section('Streak') + '<div class="card">' +
+      `<div class="row between"><span class="name">Now</span><span class="figure">${days(streaks().now)}</span></div>` +
+      `<div class="row between"><span class="name">Best</span><span class="figure">${days(streaks().best)}</span></div></div>` +
+      moneySection();
+  }
+  const days = (n) => `${n} ${n === 1 ? 'day' : 'days'}`;
+
+  function moneySection() {
+    const have = pot();
+    const taking = opener('taking', ui.taking, MINUS, 'Take money out') + (ui.taking ?
+      '<form data-form="payout" class="stack">' +
+      `<input class="box" type="number" name="amount" inputmode="decimal" step="0.01" min="0.01" max="${Math.max(0, have) / 100}" required placeholder="Amount in €" aria-label="Amount in euros">` +
+      '<input class="box" type="text" name="note" maxlength="80" placeholder="What for? Bizum, headphones" aria-label="What for" autocomplete="off">' +
+      `${Haptics.wrap('<button class="primary">Take out</button>')}</form>` : '');
+    const history = [...data.payouts].sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at);
+    return section('Money') + '<div class="card">' +
+      `<div class="row between"><span class="name">In your pot</span><span class="money">${money(have)}</span></div>` +
+      `<div class="row between"><span class="name">Earned in total</span><span class="figure">${money(earned())}</span></div>` +
+      (data.vaultStart ? `<div class="row between"><span class="name">Left in the vault</span><span class="figure">${money(Math.max(0, Math.round(data.vaultStart * 100) - earned()))}</span></div>` : '') +
+      (have > 0 ? `<button class="row plan-toggle" data-act="ask"><span class="slot glyph">${svg('M12 15V4M8 8l4-4 4 4M5 13v7h14v-7', 20, 1.8)}</span><span class="grow">Ask to be paid</span></button>` : '') +
+      (ui.notice ? `<div class="row"><span class="note" role="status">${esc(ui.notice)}</span></div>` : '') +
+      `${taking}</div>` +
+      `<p class="small fine">Paid on each day's total: ${money(RATES[0])} for the first hour, ${money(RATES[1])} for the second, ${money(RATES[2])} for every hour after.</p>` +
+      (history.length ? section('Taken out', data.payouts.length ? editButton() : '') + `<div class="card">${history.map((p) =>
+        `<div class="row"><span class="grow"><span class="name">${esc(p.note || 'Payout')}</span><span class="small block">${fromKey(p.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}</span></span><span class="figure">${money(p.cents)}</span>${removeButton('payout', p.id, p.note || 'payout')}</div>`).join('')}</div>` : '');
+  }
+
+  function syncSection() {
+    const s = Sync.info();
+    if (s.on) {
+      const status = s.error || (s.at ? `Synced at ${new Date(s.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : 'Syncing');
+      return section('iPhone and Mac') + `<div class="card"><div class="row"><span class="grow"><span class="name">${esc(s.repo)}</span><span class="small block" role="status">${esc(status)}</span></span></div>` +
+        '<div class="row between"><button class="text-btn" data-act="sync-now">Sync now</button><button class="text-btn" data-act="sync-off">Disconnect</button></div></div>';
+    }
+    return section('iPhone and Mac') + '<div class="card"><form data-form="sync" class="stack">' +
+      '<p class="small">Connect both devices to the same private GitHub repository, using a token that can only reach it.</p>' +
+      `<input class="box" type="text" name="repo" required value="${esc(ui.repo || 'IggyBTD/organisation-data')}" aria-label="Private repository" autocapitalize="none" autocorrect="off" spellcheck="false" data-field="repo">` +
+      '<input class="box" type="password" name="token" required placeholder="Access token" aria-label="Access token" autocomplete="off">' +
+      (ui.syncError ? `<p class="small" role="alert">${esc(ui.syncError)}</p>` : '') +
+      Haptics.wrap(`<button class="primary" ${ui.connecting ? 'disabled' : ''}>${ui.connecting ? 'Connecting' : 'Connect'}</button>`) + '</form></div>';
   }
 
   function profile() {
@@ -252,14 +326,16 @@
     return `<h1>${esc(data.name || 'Profile')}</h1>` +
       '<div class="card">' +
       `<label class="row between"><span class="name">Name</span><input class="field" type="text" data-field="name" maxlength="40" value="${esc(data.name)}" placeholder="Your name" autocomplete="off"></label>` +
-      `<div class="row between"><span class="name">Daily goal</span>${step('goal', fmt(data.goalMin), 'daily goal')}</div>` +
+      `<div class="row between"><span class="name">Weekday goal</span>${step('goal', fmt(data.goalMin), 'weekday goal')}</div>` +
+      `<div class="row between"><span class="name">Weekend goal</span>${step('weekend', fmt(data.weekendMin), 'weekend goal')}</div>` +
       `<label class="row between"><span class="name">Vault (€)</span><input class="field" type="number" inputmode="numeric" min="0" data-field="vault" value="${data.vaultStart || ''}" placeholder="0"></label></div>` +
       section('Weekly targets') + `<div class="card">${NAMES.map((n) => `<div class="row">${tile(n)}<span class="grow name">${n}</span>${step(n, `${data.targets[n]}h`, `${n} target`)}</div>`).join('')}</div>` +
+      syncSection() +
       section('Connections') + `<div class="card">${link('Google Calendar', 'Not connected')}${link('Claude', 'Not connected')}${link('Teams', 'Needs school approval')}${link('Latent', 'Not available')}</div>` +
       section('Your data') + '<div class="card">' +
       '<div class="row between"><span class="name">Backup</span><span style="display:flex;gap:16px"><button class="text-btn" data-act="export">Export</button>' +
       '<label class="text-btn file" style="display:flex;align-items:center;justify-content:center">Import<input type="file" accept="application/json,.json" data-field="import" aria-label="Import backup"></label></span></div></div>' +
-      '<p class="small">Everything is saved on this device only.</p>';
+      `<p class="small fine">${Sync.info().on ? 'Saved on this device and in your private repository.' : 'Everything is saved on this device only.'}</p>`;
   }
 
   const VIEWS = { home, calendar, all: allTime, profile };
@@ -409,32 +485,46 @@
   /* ---------- actions ---------- */
   const find = (id) => data.items.find((i) => i.id === id);
   const addDay = () => (ui.tab === 'calendar' ? ui.selected : today());
-  function logSession({ min, parts, latent }) {
-    data.items.push({ id: uid(), type: 'study', name: parts.map((p) => p.s).join(' + '), subject: parts[0].s, min, parts, latent, done: today(), marked: true });
+  // A ticked plan becomes the session itself, so its time is only counted once.
+  function logSession({ min, parts, latent }, planId) {
+    const t = today(), before = payFor(minutesByDay().get(t) || 0);
+    const session = { type: 'study', name: parts.map((p) => p.s).join(' + '), subject: parts[0].s, min, parts, latent, done: t };
+    const plan = planId && find(planId);
+    if (plan) Object.assign(plan, session);
+    else data.items.push({ id: uid(), ...session, marked: false, date: null, time: '' });
     data.last = { min, picked: parts.map((p) => p.s) };
-    ui.tab = 'home';
+    if (!plan) ui.tab = 'home';
     ui.editing = false;
     commit();
-    main.scrollTo(0, 0);
-    return { earned: eur(min), pot: pot(), week: sum(thisWeek()) };
+    if (!plan) main.scrollTo(0, 0);
+    const total = payFor(minutesByDay().get(t) || 0);
+    return { made: money(total - before), line: `${money(total)} today, ${money(pot())} in your pot`, week: sum(thisWeek()), streak: streaks().now };
+  }
+  function openLog(el, plan) {
+    const r = el.getBoundingClientRect();
+    LogSheet.open({
+      subjects: SUBJECTS, last: plan ? { min: plan.min, picked: [plan.subject] } : data.last,
+      origin: { x: r.x + r.width / 2, y: r.y + r.height / 2 },
+      onLog: (session) => logSession(session, plan && plan.id),
+      onClose: () => { render(); if (el.isConnected) el.focus({ preventScroll: true }); }
+    });
   }
   const actions = {
-    plus: (id, el) => {
-      const r = el.getBoundingClientRect();
-      LogSheet.open({
-        subjects: SUBJECTS, last: data.last, origin: { x: r.x + r.width / 2, y: r.y + r.height / 2 },
-        onLog: logSession, onClose: () => { render(); el.focus({ preventScroll: true }); }
-      });
-    },
-    tab: (id) => { ui.tab = id; ui.editing = false; ui.adding = false; ui.planning = false; if (id === 'calendar') { ui.selected = today(); ui.month = today().slice(0, 7); } render(); main.scrollTo(0, 0); },
+    plus: (id, el) => openLog(el, null),
+    tab: (id) => { ui.tab = id; ui.editing = false; ui.taking = false; ui.notice = ''; ui.adding = false; ui.planning = false; if (id === 'calendar') { ui.selected = today(); ui.month = today().slice(0, 7); } render(); main.scrollTo(0, 0); },
     jump: () => document.getElementById('todo').scrollIntoView({ behavior: 'smooth' }),
     edit: () => { ui.editing = !ui.editing; render(); },
     toggle: (id, el) => {
       const i = find(id);
       if (!i || el.classList.contains('popping')) return;
+      // ticking a planned study session asks how long it really took
+      if (!i.done && i.type === 'study') { openLog(el, i); return; }
       const flip = () => {
+        const i = find(id);
+        if (!i) return;
         i.done = i.done ? null : today();
-        if (!i.done) i.marked = false;
+        // an unticked session goes back to being a plan for one subject
+        if (!i.done && i.type === 'study') { i.parts = []; i.name = i.subject; }
         ui.arrived = i.id;
         commit();
         ui.arrived = null;
@@ -466,8 +556,24 @@
       ui.time = '';
       commit();
     },
-    mark: (id) => { const i = find(id); if (!i) return; i.marked = !i.marked; commit(); },
     'remove-item': (id) => { data.items = data.items.filter((i) => i.id !== id); commit(); },
+    'remove-payout': (id) => { data.payouts = data.payouts.filter((p) => p.id !== id); commit(); },
+    taking: () => {
+      ui.taking = !ui.taking;
+      ui.notice = '';
+      render();
+      if (ui.taking) main.querySelector('[data-form=payout]').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    },
+    // hands the request to the share sheet, so it is sent by you, from your own messages
+    ask: async () => {
+      const text = `My study pot is at ${money(pot())}. Could you send it to me by Bizum?`;
+      try {
+        if (navigator.share) await navigator.share({ text });
+        else { await navigator.clipboard.writeText(text); ui.notice = 'Message copied. Paste it into a chat.'; render(); }
+      } catch { /* closing the share sheet is fine */ }
+    },
+    'sync-now': () => Sync.run(),
+    'sync-off': () => { Sync.disconnect(); render(); },
     'remove-event': (id) => { data.events = data.events.filter((e) => e.id !== id); commit(); },
     pick: (id) => { ui.selected = id; ui.month = id.slice(0, 7); ui.editing = false; render(); },
     month: (dir) => {
@@ -478,7 +584,7 @@
     },
     step: (what, el) => {
       const dir = Number(el.dataset.dir);
-      if (what === 'goal') data.goalMin = Math.max(30, Math.min(720, data.goalMin + dir * 30));
+      if (what === 'goal' || what === 'weekend') { const k = what === 'goal' ? 'goalMin' : 'weekendMin'; data[k] = Math.max(30, Math.min(720, data[k] + dir * 30)); }
       else data.targets[what] = Math.max(1, Math.min(40, data.targets[what] + dir));
       commit();
     },
@@ -502,6 +608,25 @@
     e.preventDefault();
     const form = e.target, f = new FormData(form), kind = form.dataset.form;
     const name = String(f.get('name') || '').trim();
+    if (kind === 'payout') {
+      const cents = Math.round(Number(f.get('amount')) * 100);
+      if (!(cents > 0 && cents <= pot())) return;
+      data.payouts.push({ id: uid(), date: today(), cents, note: String(f.get('note') || '').trim() });
+      ui.taking = false;
+      commit();
+      return;
+    }
+    if (kind === 'sync') {
+      ui.repo = String(f.get('repo'));
+      ui.syncError = '';
+      ui.connecting = true;
+      document.activeElement.blur();
+      render();
+      Sync.connect(ui.repo, String(f.get('token')))
+        .catch((err) => { ui.syncError = err.message; })
+        .then(() => { ui.connecting = false; render(); });
+      return;
+    }
     if (!name) {
       return;
     } else if (kind === 'task') {
@@ -516,7 +641,7 @@
     commit();
   });
 
-  document.addEventListener('input', (e) => { const f = e.target.dataset.field; if (f === 'draft' || f === 'time') ui[f] = e.target.value; });
+  document.addEventListener('input', (e) => { const f = e.target.dataset.field; if (f === 'draft' || f === 'time' || f === 'repo') ui[f] = e.target.value; });
 
   document.addEventListener('change', async (e) => {
     const field = e.target.dataset.field;
@@ -526,17 +651,18 @@
       let next = null;
       try { next = clean(JSON.parse(await e.target.files[0].text())); } catch { next = null; }
       if (!next) { alert('That file is not an Organisation backup.'); e.target.value = ''; return; }
-      if (confirm('Replace everything on this device with the backup?')) { data = next; commit(); }
+      if (confirm('Replace everything on this device with the backup?')) { next.gone = { ...data.gone, ...next.gone }; data = next; commit(); }
       else e.target.value = '';
     }
   });
 
   // Keep the date and passed events current without wiping something being typed.
   const refresh = () => { if (!document.activeElement || !document.activeElement.matches('input,select')) render(); };
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { data = load(); refresh(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { data = load(); saved = copy(data); refresh(); } });
   setInterval(refresh, 60000);
 
   render();
+  Sync.start({ get: () => data, clean, set: (next) => { data = next; write(); }, changed: refresh });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
