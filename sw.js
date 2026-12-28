@@ -1,7 +1,7 @@
 // Every release must change VERSION: it is what makes an installed app fetch the new files.
 // A release is downloaded whole into its own cache and pages are only ever served from that
 // cache, so old and new files never mix, and a slow, stalled or failing server is never waited for.
-const VERSION = '11';
+const VERSION = '12';
 const CACHE = `organisation-v${VERSION}`;
 const FILES = ['index.html', 'app.css', 'app.js', 'haptics.js', 'motion.js', 'log.js', 'plan.js', 'sync.js', 'manifest.webmanifest',
   'fonts/plex-400.woff2', 'fonts/plex-500.woff2', 'fonts/plex-600.woff2', 'fonts/plex-700.woff2',

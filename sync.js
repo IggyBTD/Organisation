@@ -36,7 +36,7 @@ const Sync = (() => {
       });
       out[k] = [...byId.values()];
     });
-    // one timer finished on both devices is still one session
+    // the same logged session is never counted twice
     const logs = new Map();
     out.items.filter((i) => i.done && i.log).sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1))
       .forEach((i) => { if (logs.has(i.log)) out.gone[i.id] = Math.max(i.at, out.gone[i.id] || 0); else logs.set(i.log, i.id); });
@@ -52,17 +52,14 @@ const Sync = (() => {
       out.pastGoals[k] = { ...theirs.pastGoals[k] };
       Object.entries(mine.pastGoals[k]).forEach(([day, min]) => { out.pastGoals[k][day] = Math.min(min, out.pastGoals[k][day] || min); });
     });
-    // a timer that was finished or discarded anywhere is over for good; otherwise the last change to it counts
-    out.timer = [mine.timer, theirs.timer].filter((t) => t && !Object.hasOwn(out.gone, over(t))).sort((a, b) => b.at - a.at)[0] || null;
     return out;
   }
-  const over = (t) => `over-${t.run}`;
   // The same information always gives the same text, whatever order it arrived in.
   function shared(d) {
     const s = { v: 1 };
     LISTS.forEach((k) => { s[k] = [...d[k]].sort((a, b) => (a.id < b.id ? -1 : 1)); });
     s.gone = Object.fromEntries(Object.entries(d.gone).sort());
-    [...SETTINGS, 'setAt', 'times', 'pastGoals', 'timer'].forEach((k) => { s[k] = d[k]; });
+    [...SETTINGS, 'setAt', 'times', 'pastGoals'].forEach((k) => { s[k] = d[k]; });
     return JSON.stringify(s);
   }
 
@@ -190,5 +187,5 @@ const Sync = (() => {
     setInterval(() => { if (!document.hidden) run(); }, 60000);
   }
 
-  return { SETTINGS, over, start, run, soon, connect, disconnect, info: () => ({ on: !!config, repo: config ? config.repo : '', ...state }) };
+  return { SETTINGS, start, run, soon, connect, disconnect, info: () => ({ on: !!config, repo: config ? config.repo : '', ...state }) };
 })();
