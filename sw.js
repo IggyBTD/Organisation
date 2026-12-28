@@ -1,6 +1,6 @@
 // Network first so updates show up, cached copy when offline.
-const CACHE = 'organisation-v8';
-const FILES = ['./', 'index.html', 'app.css', 'app.js', 'haptics.js', 'log.js', 'sync.js', 'manifest.webmanifest',
+const CACHE = 'organisation-v9';
+const FILES = ['./', 'index.html', 'app.css', 'app.js', 'haptics.js', 'log.js', 'plan.js', 'sync.js', 'manifest.webmanifest',
   'fonts/plex-400.woff2', 'fonts/plex-500.woff2', 'fonts/plex-600.woff2', 'fonts/plex-700.woff2',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', (e) => {

@@ -5,7 +5,7 @@ const Sync = (() => {
   const KEY = 'organisation.sync';
   const FILE = 'organisation.json';
   const LISTS = ['items', 'events', 'payouts'];
-  const SETTINGS = ['name', 'goalMin', 'weekendMin', 'vaultStart', 'targets', 'setAt'];
+  const SETTINGS = ['name', 'goalMin', 'weekendMin', 'vaultStart', 'targets', 'skip', 'setAt'];
   const state = { at: 0, error: '' };
   let config = null, hooks = null, timer = 0, running = null;
   try { config = JSON.parse(localStorage.getItem(KEY)); } catch { config = null; }

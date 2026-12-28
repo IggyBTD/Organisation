@@ -4,16 +4,101 @@ const LogSheet = (() => {
   const fmt = (m) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`);
   const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const range = (n) => Array.from({ length: n }, (_, i) => i);
-  let root = null;
+  let root = null, closed = null;
   // shades of the one accent, light and dark alternating so neighbours stay apart
   const SHADES = ['#e6c96e', '#8a7840', '#f7eabc', '#5c5130', '#c2a852', '#a8986a'];
 
-  function open({ subjects, last, origin, onLog, onClose }) {
+  // An empty full-screen dialog that grows out of the button that opened it.
+  function mount(label, origin, onClose) {
+    root = document.createElement('div');
+    root.id = 'sheet';
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-modal', 'true');
+    root.setAttribute('aria-label', label);
+    root.style.setProperty('--ox', `${origin.x}px`);
+    root.style.setProperty('--oy', `${origin.y}px`);
+    root.tabIndex = -1;
+    document.body.appendChild(root);
+    document.getElementById('main').inert = true;
+    document.getElementById('nav').inert = true;
+    closed = onClose;
+    root.addEventListener('click', (e) => { if (e.target.closest('[data-s=close]')) close(); });
+    root.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  }
+  function reveal() {
+    void root.offsetWidth;
+    root.classList.add('open');
+    root.focus({ preventScroll: true });
+  }
+  function close() {
+    const sheet = root;
+    root = null;
+    document.getElementById('main').inert = false;
+    document.getElementById('nav').inert = false;
+    sheet.classList.remove('open');
+    setTimeout(() => sheet.remove(), still() ? 0 : 380);
+    closed();
+  }
+
+  /* ---------- session logged ---------- */
+  function celebrate(parts, minutes, result) {
+    const R = 88, C = 2 * Math.PI * R, gap = 17;
+    let start = 0;
+    const arcs = parts.map((p, i) => {
+      const len = (p.m / minutes) * C, arc = { len: Math.max(0.5, len - gap), at: start + gap / 2, color: SHADES[i] };
+      start += len;
+      return arc;
+    });
+    const big = (m) => (m < 60 ? `${m}<small>m</small>` : `${Math.floor(m / 60)}<small>h</small> ${m % 60}<small>m</small>`);
+    root.classList.add('logged');
+    root.innerHTML = '<div class="result"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true">' +
+      arcs.map((a) => `<circle cx="100" cy="100" r="${R}" class="ghost" stroke-dasharray="${a.len} ${C}" stroke-dashoffset="${-a.at}"/>`).join('') +
+      arcs.map((a) => `<circle cx="100" cy="100" r="${R}" class="fill" style="stroke:${a.color}" stroke-dasharray="0 ${C}" stroke-dashoffset="${-a.at}"/>`).join('') +
+      '</svg><div class="inside"><p class="kicker">Session logged</p><p class="gold" aria-hidden="true"></p>' +
+      `<p class="week">This week <b>${fmt(result.week)}</b></p></div></div>` +
+      `<div class="reveal" role="status"><p class="earned">You made <b>${result.made}</b></p>` +
+      `<p class="hint">${result.line}</p>` +
+      (result.streak ? `<p class="streak">${result.streak} day streak</p>` : '') +
+      `<p class="sr">Logged ${fmt(minutes)}</p></div></div>` +
+      `<div class="sheet-foot reveal">${Haptics.wrap('<button class="primary" data-s="close" data-gap="130">Continue</button>')}</div>`;
+    const number = root.querySelector('.gold'), fills = [...root.querySelectorAll('.fill')], screen = root;
+    const length = still() ? 0 : 1900;
+    number.innerHTML = big(0);
+    let began = 0;
+    function tick(now) {
+      if (root !== screen) return;
+      began = began || now;
+      const p = length ? Math.min(1, (now - began) / length) : 1;
+      const e = p < 0.5 ? 4 * p * p * p : 1 - ((-2 * p + 2) ** 3) / 2;
+      number.innerHTML = big(Math.round(minutes * e));
+      fills.forEach((f, i) => f.setAttribute('stroke-dasharray', `${arcs[i].len * e} ${C}`));
+      if (p < 1) { requestAnimationFrame(tick); return; }
+      Haptics.play('thud');
+      screen.classList.add('shown');
+      screen.querySelector('[data-s=close]').focus({ preventScroll: true });
+    }
+    // let the button's double tap finish before the buzz starts to grow
+    setTimeout(() => {
+      if (root !== screen) return;
+      Haptics.play('rise', { ms: length });
+      requestAnimationFrame(tick);
+    }, still() ? 0 : 320);
+  }
+
+  // Straight to "session logged", for a timer that already knows the time.
+  function finish({ parts, min, origin, result, onClose }) {
+    if (root) return;
+    mount('Session logged', origin, onClose);
+    celebrate(parts, min, result);
+    reveal();
+  }
+
+  function open({ subjects, last, origin, yesterday, note, onLog, onClose }) {
     if (root) return;
     const names = Object.keys(subjects);
     const state = {
       h: Math.floor(last.min / 60), m: last.min % 60,
-      picked: names.filter((n) => last.picked.includes(n)), w: {}, latent: false
+      picked: names.filter((n) => last.picked.includes(n)), w: {}, latent: false, yesterday: !!yesterday
     };
     const total = () => state.h * 60 + state.m;
     const even = () => { state.picked.forEach((n) => { state.w[n] = 1 / state.picked.length; }); };
@@ -31,17 +116,14 @@ const LogSheet = (() => {
       `${pad}${range(count).map((i) => `<div class="num" data-i="${i}" aria-hidden="true">${i}</div>`).join('')}${pad}</div>`;
     const space = '<div class="pad"></div><div class="pad"></div>';
 
-    root = document.createElement('div');
-    root.id = 'sheet';
-    root.setAttribute('role', 'dialog');
-    root.setAttribute('aria-modal', 'true');
-    root.setAttribute('aria-label', 'Log a study session');
-    root.style.setProperty('--ox', `${origin.x}px`);
-    root.style.setProperty('--oy', `${origin.y}px`);
+    mount('Log a study session', origin, onClose);
     const check = '<svg class="tick" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>';
     root.innerHTML =
       '<header>' + Haptics.wrap('<button class="cancel" data-s="close">Cancel</button>') +
       '<h2>Log Session</h2><span></span></header>' +
+      '<div class="segmented when" role="group" aria-label="Day">' +
+      ['Today', 'Yesterday'].map((d) => `<button data-s="day" data-d="${d}">${d}</button>`).join('') + '</div>' +
+      (note ? `<p class="hint">${note}</p>` : '') +
       '<div class="sheet-body">' +
       `<div class="wheels"><div class="picker"><div class="band"></div>${wheel('h', 13, 'Hours', space)}<span class="unit" id="hunit">hours</span>` +
       `${wheel('m', 60, 'Minutes', space)}<span class="unit">min</span></div></div>` +
@@ -50,10 +132,7 @@ const LogSheet = (() => {
       '<label class="option"><span>Tie to Latent session</span><input id="latent" type="checkbox" switch></label>' +
       Haptics.wrap('<button class="primary" data-s="log" data-gap="130">Log session</button>') +
       '</div>';
-    document.body.appendChild(root);
     if ('switch' in root.querySelector('#latent')) root.querySelector('#latent').classList.add('native');
-    document.getElementById('main').inert = true;
-    document.getElementById('nav').inert = true;
 
     const q = (s) => root.querySelector(s);
     const splitBox = q('.split'), logButton = q('[data-s=log]');
@@ -149,69 +228,15 @@ const LogSheet = (() => {
       q('#hunit').textContent = state.h === 1 ? 'hour' : 'hours';
       logButton.textContent = !state.picked.length ? 'Choose a subject' : !total() ? 'Set a time' : `Log ${fmt(total())}`;
       root.querySelectorAll('.choice').forEach((c) => c.setAttribute('aria-pressed', state.picked.includes(c.dataset.n)));
+      root.querySelectorAll('[data-s=day]').forEach((b) => b.setAttribute('aria-pressed', (b.dataset.d === 'Yesterday') === state.yesterday));
       paintSplit();
-    }
-
-    function close() {
-      const sheet = root;
-      root = null;
-      document.getElementById('main').inert = false;
-      document.getElementById('nav').inert = false;
-      sheet.classList.remove('open');
-      setTimeout(() => sheet.remove(), still() ? 0 : 380);
-      onClose();
-    }
-
-    /* ---------- session logged ---------- */
-    function celebrate(parts, minutes, result) {
-      const R = 88, C = 2 * Math.PI * R, gap = 17;
-      let start = 0;
-      const arcs = parts.map((p, i) => {
-        const len = (p.m / minutes) * C, arc = { len: Math.max(0.5, len - gap), at: start + gap / 2, color: SHADES[i] };
-        start += len;
-        return arc;
-      });
-      const big = (m) => (m < 60 ? `${m}<small>m</small>` : `${Math.floor(m / 60)}<small>h</small> ${m % 60}<small>m</small>`);
-      root.classList.add('logged');
-      root.innerHTML = '<div class="result"><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true">' +
-        arcs.map((a) => `<circle cx="100" cy="100" r="${R}" class="ghost" stroke-dasharray="${a.len} ${C}" stroke-dashoffset="${-a.at}"/>`).join('') +
-        arcs.map((a) => `<circle cx="100" cy="100" r="${R}" class="fill" style="stroke:${a.color}" stroke-dasharray="0 ${C}" stroke-dashoffset="${-a.at}"/>`).join('') +
-        '</svg><div class="inside"><p class="kicker">Session logged</p><p class="gold" aria-hidden="true"></p>' +
-        `<p class="week">This week <b>${fmt(result.week)}</b></p></div></div>` +
-        `<div class="reveal" role="status"><p class="earned">You made <b>${result.made}</b></p>` +
-        `<p class="hint">${result.line}</p>` +
-        (result.streak ? `<p class="streak">${result.streak} day streak</p>` : '') +
-        `<p class="sr">Logged ${fmt(minutes)}</p></div></div>` +
-        `<div class="sheet-foot reveal">${Haptics.wrap('<button class="primary" data-s="close" data-gap="130">Continue</button>')}</div>`;
-      const number = root.querySelector('.gold'), fills = [...root.querySelectorAll('.fill')], screen = root;
-      const length = still() ? 0 : 1900;
-      number.innerHTML = big(0);
-      let began = 0;
-      function tick(now) {
-        if (root !== screen) return;
-        began = began || now;
-        const p = length ? Math.min(1, (now - began) / length) : 1;
-        const e = p < 0.5 ? 4 * p * p * p : 1 - ((-2 * p + 2) ** 3) / 2;
-        number.innerHTML = big(Math.round(minutes * e));
-        fills.forEach((f, i) => f.setAttribute('stroke-dasharray', `${arcs[i].len * e} ${C}`));
-        if (p < 1) { requestAnimationFrame(tick); return; }
-        Haptics.play('thud');
-        screen.classList.add('shown');
-        screen.querySelector('[data-s=close]').focus({ preventScroll: true });
-      }
-      // let the button's double tap finish before the buzz starts to grow
-      setTimeout(() => {
-        if (root !== screen) return;
-        Haptics.play('rise', { ms: length });
-        requestAnimationFrame(tick);
-      }, still() ? 0 : 320);
     }
 
     root.addEventListener('click', (e) => {
       const b = e.target.closest('[data-s]');
       if (!b) return;
       const s = b.dataset.s;
-      if (s === 'close') close();
+      if (s === 'day') { state.yesterday = b.dataset.d === 'Yesterday'; refresh(); }
       if (s === 'subject') {
         const n = b.dataset.n;
         state.picked = names.filter((x) => (x === n ? !state.picked.includes(n) : state.picked.includes(x)));
@@ -222,19 +247,15 @@ const LogSheet = (() => {
       if (s === 'log' && !b.disabled) {
         const mins = shares(), minutes = total();
         const parts = state.picked.map((n, i) => ({ s: n, m: mins[i] })).filter((p) => p.m > 0);
-        celebrate(parts, minutes, onLog({ min: minutes, parts, latent: state.latent }));
+        celebrate(parts, minutes, onLog({ min: minutes, parts, latent: state.latent, yesterday: state.yesterday }));
       }
     });
-    root.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
     q('#latent').addEventListener('change', (e) => { state.latent = e.target.checked; Haptics.play('double', { gap: 95 }); });
 
     buildSplit();
     refresh();
-    void root.offsetWidth;
-    root.classList.add('open');
-    root.tabIndex = -1;
-    root.focus({ preventScroll: true });
+    reveal();
   }
 
-  return { open };
+  return { open, finish };
 })();
