@@ -4,6 +4,7 @@
 const Sync = (() => {
   const KEY = 'organisation.sync';
   const FILE = 'organisation.json';
+  const CALENDAR = 'calendar.json'; // written by google/calendar.gs, only read here
   const LISTS = ['items', 'events', 'payouts'];
   const SETTINGS = ['name', 'goalMin', 'weekendMin', 'vaultStart', 'targets', 'skip', 'setAt'];
   const state = { at: 0, error: '' };
@@ -47,15 +48,19 @@ const Sync = (() => {
     if (res.status === 403 || res.status === 404) return new Error('The token needs Contents: Read and write on that repository.');
     return new Error(`GitHub answered ${res.status}. It will try again.`);
   }
-  async function pull() {
-    const res = await call(`/contents/${FILE}`);
+  async function read(name) {
+    const res = await call(`/contents/${name}`);
     if (res.status === 404) return null;
     if (!res.ok) throw refuse(res);
     const file = await res.json();
     let content = file.content;
     if (!content && file.size) content = (await (await call(`/git/blobs/${file.sha}`)).json()).content;
-    let data = null;
-    try { data = hooks.clean(JSON.parse(fromBase64(content))); } catch { data = null; }
+    try { return { sha: file.sha, json: JSON.parse(fromBase64(content)) }; } catch { return { sha: file.sha, json: null }; }
+  }
+  async function pull() {
+    const file = await read(FILE);
+    if (!file) return null;
+    const data = hooks.clean(file.json);
     // never write over a file this app cannot read
     if (!data) throw new Error(`${FILE} in the repository is not Organisation data.`);
     return { sha: file.sha, data };
@@ -78,12 +83,21 @@ const Sync = (() => {
     throw new Error('The other device is saving. It will try again.');
   }
 
+  // Google Calendar events travel one way, so they stay out of the merged data.
+  async function calendar() {
+    const file = await read(CALENDAR);
+    if (!config) return;
+    if (!file) hooks.calendar(null);
+    else if (!file.json || !hooks.calendar(file.json)) throw new Error(`${CALENDAR} in the repository could not be read.`);
+  }
+
   function run() {
     clearTimeout(timer);
     timer = 0;
     if (!config || !hooks) return Promise.resolve();
     if (running) { soon(); return running; }
     running = exchange()
+      .then(calendar)
       .then(() => { state.at = Date.now(); state.error = ''; }, (e) => { state.error = e.message; })
       .then(() => { running = null; hooks.changed(); });
     return running;
@@ -114,6 +128,7 @@ const Sync = (() => {
     state.at = 0;
     state.error = '';
     localStorage.removeItem(KEY);
+    hooks.calendar(null);
   }
 
   function start(h) {

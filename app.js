@@ -60,6 +60,28 @@
   function load() {
     try { return clean(JSON.parse(localStorage.getItem(KEY))) || fresh(); } catch { return fresh(); }
   }
+  // Google Calendar events are a read-only copy, kept apart so saving never edits or deletes them.
+  const CALENDAR = 'organisation.calendar';
+  const isTime = (s) => /^\d{2}:\d{2}$/.test(s);
+  function cleanCalendar(raw) {
+    if (!raw || raw.v !== 1 || !Array.isArray(raw.events)) return null;
+    return raw.events.filter((e) => e && isDate(e.date)).map((e) => ({
+      date: e.date, time: isTime(e.time) ? e.time : '', end: isTime(e.end) ? e.end : '', name: String(e.name || '').slice(0, 120), google: true
+    }));
+  }
+  let google = null;
+  try { google = cleanCalendar(JSON.parse(localStorage.getItem(CALENDAR))); } catch { google = null; }
+  // Keeps the last good copy if the file cannot be read; null means there is no calendar.
+  function setGoogle(raw) {
+    const next = cleanCalendar(raw);
+    if (raw && !next) return false;
+    google = next;
+    try {
+      if (next) localStorage.setItem(CALENDAR, JSON.stringify({ v: 1, events: next }));
+      else localStorage.removeItem(CALENDAR);
+    } catch { /* it is fetched again next time */ }
+    return !!next;
+  }
   let data = load();
   let saveFailed = false;
   const copy = (d) => JSON.parse(JSON.stringify(d));
@@ -145,10 +167,10 @@
   // An open item sits on its planned day. Undated or overdue ones move along with today.
   const dueOn = (i, day) => !i.done && (day === today() ? !i.date || i.date <= day : i.date === day && day > today());
   const byTime = (a, b) => (a.time || '99').localeCompare(b.time || '99');
-  const eventsOn = (date) => data.events.filter((e) => e.date === date).sort((a, b) => a.time.localeCompare(b.time));
+  const eventsOn = (date) => [...data.events, ...(google || [])].filter((e) => e.date === date).sort((a, b) => a.time.localeCompare(b.time));
   const passed = (e) => {
     const now = new Date();
-    return e.date < today() || (e.date === today() && !!e.time && e.time <= `${pad(now.getHours())}:${pad(now.getMinutes())}`);
+    return e.date < today() || (e.date === today() && !!e.time && (e.end || e.time) <= `${pad(now.getHours())}:${pad(now.getMinutes())}`);
   };
 
   /* ---------- views ---------- */
@@ -263,7 +285,7 @@
       `<div class="grow"><div class="name">${esc(i.name)}</div>${line ? `<div class="small">${dot}${line}</div>` : ''}</div>${!ui.editing && i.type === 'study' && dueOn(i, today()) ? startButton(i.subject, i.min, i.id) : ''}${removeButton('item', i.id, i.name)}</div>`;
   }
   const eventRow = (e, over) => `<div class="row item event ${over ? 'done' : ''}"><span class="slot glyph">${svg(CAL, 20, 1.8)}</span>` +
-    `<div class="grow"><div class="name">${esc(e.name)}</div><div class="small">${e.kind ? `<i class="dot" style="background:${SUBJECTS[e.subject].color}"></i>${DATES[e.kind]}, ${e.subject}` : e.time || 'All day'}</div></div>${removeButton('event', e.id, e.name)}</div>`;
+    `<div class="grow"><div class="name">${esc(e.name)}</div><div class="small">${e.kind ? `<i class="dot" style="background:${SUBJECTS[e.subject].color}"></i>${DATES[e.kind]}, ${e.subject}` : `${e.time ? `${e.time}${e.end ? ` to ${e.end === '24:00' ? '00:00' : e.end}` : ''}` : 'All day'}${e.google ? ', Google' : ''}`}</div></div>${e.google ? '' : removeButton('event', e.id, e.name)}</div>`;
 
   // one timeline: all-day events first, then anything with a time in order, then the rest
   const timeline = (events, items, over) => [
@@ -412,7 +434,7 @@
       `<label class="row between"><span class="name">Vault (€)</span><input class="field" type="number" inputmode="numeric" min="0" data-field="vault" value="${data.vaultStart || ''}" placeholder="0"></label></div>` +
       section('Weekly targets') + `<div class="card">${NAMES.map((n) => `<div class="row">${tile(n)}<span class="grow name">${n}</span>${step(n, `${data.targets[n]}h`, `${n} target`)}</div>`).join('')}</div>` +
       syncSection() +
-      section('Connections') + `<div class="card">${link('Google Calendar', 'Not connected')}${link('Claude', 'Not connected')}${link('Teams', 'Needs school approval')}${link('Latent', 'Not available')}</div>` +
+      section('Connections') + `<div class="card">${link('Google Calendar', google ? `${google.length} events` : 'Not connected')}${link('Claude', 'Not connected')}${link('Teams', 'Needs school approval')}${link('Latent', 'Not available')}</div>` +
       section('Your data') + '<div class="card">' +
       '<div class="row between"><span class="name">Backup</span><span style="display:flex;gap:16px"><button class="text-btn" data-act="export">Export</button>' +
       '<label class="text-btn file" style="display:flex;align-items:center;justify-content:center">Import<input type="file" accept="application/json,.json" data-field="import" aria-label="Import backup"></label></span></div></div>' +
@@ -802,7 +824,7 @@
   }, 1000);
 
   render();
-  Sync.start({ get: () => data, clean, set: (next) => { data = next; write(); }, changed: refresh });
+  Sync.start({ get: () => data, clean, calendar: setGoogle, set: (next) => { data = next; write(); }, changed: refresh });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
