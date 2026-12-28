@@ -2,11 +2,11 @@
 // The log screen (hour and minute wheels, subject split) and the "session logged" screen.
 const LogSheet = (() => {
   const fmt = (m) => (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`);
-  const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const { still } = Motion;
   const range = (n) => Array.from({ length: n }, (_, i) => i);
   let root = null, closed = null;
   // shades of the one accent, light and dark alternating so neighbours stay apart
-  const SHADES = ['#e6c96e', '#8a7840', '#f7eabc', '#5c5130', '#c2a852', '#a8986a'];
+  const SHADES = ['#e6c96e', '#8a7840', '#f7eabc', '#857f70', '#c2a852', '#a8986a'];
 
   // An empty full-screen dialog that grows out of the button that opened it.
   function mount(label, origin, onClose) {
@@ -24,6 +24,27 @@ const LogSheet = (() => {
     closed = onClose;
     root.addEventListener('click', (e) => { if (e.target.closest('[data-s=close]')) close(); });
     root.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+    pullable(root);
+  }
+  // Pulling the header down closes the screen, like any iPhone sheet.
+  function pullable(sheet) {
+    let y = 0, stop = () => {};
+    const draw = (v) => { y = v; sheet.style.transform = v ? `translateY(${v}px)` : ''; sheet.classList.toggle('pulled', !!v); };
+    Motion.drag(sheet, 'y', (e) => {
+      if (root !== sheet || !e.target.closest('header')) return null;
+      stop();
+      const from = y;
+      // upwards it only gives a little
+      return {
+        move: (d) => draw(from + d > 0 ? from + d : 24 * Math.tanh((from + d) / 96)),
+        end: (d, speed, cancelled) => {
+          const H = sheet.offsetHeight;
+          if (cancelled || Motion.rest(y, speed) < H / 2) { stop = Motion.spring(y, 0, speed, draw); return; }
+          if (still()) { close(); return; }
+          leave(() => { stop = Motion.spring(y, H, Math.max(speed, 0), draw, () => sheet.remove(), 1); });
+        }
+      };
+    });
   }
   function reveal() {
     void root.offsetWidth;
@@ -32,11 +53,15 @@ const LogSheet = (() => {
   }
   function close() {
     const sheet = root;
+    leave(() => { sheet.classList.remove('open'); setTimeout(() => sheet.remove(), still() ? 160 : 380); });
+  }
+  // The app underneath is usable again straight away, while the screen is still going.
+  function leave(animate) {
+    root.inert = true;
     root = null;
     document.getElementById('main').inert = false;
     document.getElementById('nav').inert = false;
-    sheet.classList.remove('open');
-    setTimeout(() => sheet.remove(), still() ? 0 : 380);
+    animate();
     closed();
   }
 
@@ -62,13 +87,16 @@ const LogSheet = (() => {
       `<p class="sr">Logged ${fmt(minutes)}</p></div></div>` +
       `<div class="sheet-foot reveal">${Haptics.wrap('<button class="primary" data-s="close" data-gap="130">Continue</button>')}</div>`;
     const number = root.querySelector('.gold'), fills = [...root.querySelectorAll('.fill')], screen = root;
-    const length = still() ? 0 : 1900;
+    // the long version is for the session that reaches the day's goal
+    const length = still() ? 0 : result.goal ? 1900 : 700;
     number.innerHTML = big(0);
-    let began = 0;
+    let began = 0, skip = false;
+    // a tap anywhere goes straight to the end; the tap that logged the session does not count
+    setTimeout(() => ['click', 'keydown'].forEach((t) => screen.addEventListener(t, () => { skip = true; })), 0);
     function tick(now) {
       if (root !== screen) return;
       began = began || now;
-      const p = length ? Math.min(1, (now - began) / length) : 1;
+      const p = length && !skip ? Math.min(1, (now - began) / length) : 1;
       const e = p < 0.5 ? 4 * p * p * p : 1 - ((-2 * p + 2) ** 3) / 2;
       number.innerHTML = big(Math.round(minutes * e));
       fills.forEach((f, i) => f.setAttribute('stroke-dasharray', `${arcs[i].len * e} ${C}`));
@@ -82,7 +110,7 @@ const LogSheet = (() => {
       if (root !== screen) return;
       Haptics.play('rise', { ms: length });
       requestAnimationFrame(tick);
-    }, still() ? 0 : 320);
+    }, still() ? 0 : result.goal ? 320 : 200);
   }
 
   // Straight to "session logged", for a timer that already knows the time.
@@ -93,16 +121,21 @@ const LogSheet = (() => {
     reveal();
   }
 
-  function open({ subjects, last, origin, yesterday, note, onLog, onClose }) {
+  // days: today and yesterday, as dates. editing: the parts of a session that is already logged.
+  function open({ subjects, last, origin, days, day, editing, note, onLog, onClose }) {
     if (root) return;
     const names = Object.keys(subjects);
     const state = {
       h: Math.floor(last.min / 60), m: last.min % 60,
-      picked: names.filter((n) => last.picked.includes(n)), w: {}, latent: false, yesterday: !!yesterday
+      picked: names.filter((n) => last.picked.includes(n)), w: {}, day: day || days[0]
     };
     const total = () => state.h * 60 + state.m;
     const even = () => { state.picked.forEach((n) => { state.w[n] = 1 / state.picked.length; }); };
     even();
+    if (editing) {
+      const all = editing.reduce((a, p) => a + p.m, 0);
+      state.picked.forEach((n) => { state.w[n] = editing.filter((p) => p.s === n).reduce((a, p) => a + p.m, 0) / all; });
+    }
 
     // Whole minutes per subject that always add up to the total.
     function shares() {
@@ -116,25 +149,28 @@ const LogSheet = (() => {
       `${pad}${range(count).map((i) => `<div class="num" data-i="${i}" aria-hidden="true">${i}</div>`).join('')}${pad}</div>`;
     const space = '<div class="pad"></div><div class="pad"></div>';
 
-    mount('Log a study session', origin, onClose);
+    mount(editing ? 'Edit study session' : 'Log a study session', origin, onClose);
     const check = '<svg class="tick" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg>';
     root.innerHTML =
       '<header>' + Haptics.wrap('<button class="cancel" data-s="close">Cancel</button>') +
-      '<h2>Log Session</h2><span></span></header>' +
+      `<h2>${editing ? 'Edit Session' : 'Log Session'}</h2><span></span></header>` +
       '<div class="segmented when" role="group" aria-label="Day">' +
-      ['Today', 'Yesterday'].map((d) => `<button data-s="day" data-d="${d}">${d}</button>`).join('') + '</div>' +
+      ['Today', 'Yesterday'].map((d, i) => `<button data-s="day" data-d="${days[i]}">${d}</button>`).join('') +
+      `<label class="other"><span></span><input type="date" max="${days[0]}" aria-label="Another day"></label></div>` +
       (note ? `<p class="hint">${note}</p>` : '') +
       '<div class="sheet-body">' +
       `<div class="wheels"><div class="picker"><div class="band"></div>${wheel('h', 13, 'Hours', space)}<span class="unit" id="hunit">hours</span>` +
       `${wheel('m', 60, 'Minutes', space)}<span class="unit">min</span></div></div>` +
       `<div class="choices" role="group" aria-label="Subjects">${names.map((n) => Haptics.wrap(`<button class="choice" data-s="subject" data-n="${n}" style="--c:${subjects[n].color}"><i></i><span>${n}</span>${check}</button>`)).join('')}</div>` +
       '<div class="split"></div></div><div class="sheet-foot">' +
-      '<label class="option"><span>Tie to Latent session</span><input id="latent" type="checkbox" switch></label>' +
       Haptics.wrap('<button class="primary" data-s="log" data-gap="130">Log session</button>') +
       '</div>';
-    if ('switch' in root.querySelector('#latent')) root.querySelector('#latent').classList.add('native');
 
     const q = (s) => root.querySelector(s);
+    const other = q('.other'), picker = q('.other input');
+    // a computer opens the picker only from its small icon, which is hidden here
+    picker.addEventListener('click', () => { try { picker.showPicker(); } catch { /* it opened by itself */ } });
+    picker.addEventListener('change', () => { if (picker.value && picker.value <= days[0]) state.day = picker.value; refresh(); });
     const splitBox = q('.split'), logButton = q('[data-s=log]');
 
     /* ---------- wheels ---------- */
@@ -160,14 +196,22 @@ const LogSheet = (() => {
         if (i === state[id]) return;
         state[id] = i;
         el.setAttribute('aria-valuenow', i);
+        if (i === aim) aim = null;
         Haptics.play('tick');
         refresh();
       }, { passive: true });
+      // where the arrow keys are heading, so quick presses add up while the wheel is still turning
+      let aim = null;
+      ['pointerdown', 'wheel'].forEach((t) => el.addEventListener(t, () => { aim = null; }, { passive: true }));
       const go = (i) => el.scrollTo({ top: i * step(), behavior: still() ? 'auto' : 'smooth' });
       el.addEventListener('click', (e) => { if (e.target.dataset.i) go(Number(e.target.dataset.i)); });
       el.addEventListener('keydown', (e) => {
         const d = { ArrowUp: 1, ArrowDown: -1 }[e.key];
-        if (d) { e.preventDefault(); go(state[id] + d); }
+        if (!d) return;
+        e.preventDefault();
+        const next = Math.max(0, Math.min(nums.length - 1, (aim === null ? state[id] : aim) + d));
+        aim = next === state[id] ? null : next;
+        go(next);
       });
     });
 
@@ -226,9 +270,13 @@ const LogSheet = (() => {
     function refresh() {
       logButton.disabled = !total() || !state.picked.length;
       q('#hunit').textContent = state.h === 1 ? 'hour' : 'hours';
-      logButton.textContent = !state.picked.length ? 'Choose a subject' : !total() ? 'Set a time' : `Log ${fmt(total())}`;
+      logButton.textContent = !state.picked.length ? 'Choose a subject' : !total() ? 'Set a time' : `${editing ? 'Save' : 'Log'} ${fmt(total())}`;
       root.querySelectorAll('.choice').forEach((c) => c.setAttribute('aria-pressed', state.picked.includes(c.dataset.n)));
-      root.querySelectorAll('[data-s=day]').forEach((b) => b.setAttribute('aria-pressed', (b.dataset.d === 'Yesterday') === state.yesterday));
+      root.querySelectorAll('[data-s=day]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.d === state.day));
+      const older = !days.includes(state.day);
+      other.classList.toggle('chosen', older);
+      other.querySelector('span').textContent = older ? new Date(`${state.day}T12:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : 'Other day';
+      picker.value = older ? state.day : '';
       paintSplit();
     }
 
@@ -236,7 +284,7 @@ const LogSheet = (() => {
       const b = e.target.closest('[data-s]');
       if (!b) return;
       const s = b.dataset.s;
-      if (s === 'day') { state.yesterday = b.dataset.d === 'Yesterday'; refresh(); }
+      if (s === 'day') { state.day = b.dataset.d; refresh(); }
       if (s === 'subject') {
         const n = b.dataset.n;
         state.picked = names.filter((x) => (x === n ? !state.picked.includes(n) : state.picked.includes(x)));
@@ -247,10 +295,10 @@ const LogSheet = (() => {
       if (s === 'log' && !b.disabled) {
         const mins = shares(), minutes = total();
         const parts = state.picked.map((n, i) => ({ s: n, m: mins[i] })).filter((p) => p.m > 0);
-        celebrate(parts, minutes, onLog({ min: minutes, parts, latent: state.latent, yesterday: state.yesterday }));
+        const result = onLog({ min: minutes, parts, day: state.day });
+        if (result) celebrate(parts, minutes, result); else close();
       }
     });
-    q('#latent').addEventListener('change', (e) => { state.latent = e.target.checked; Haptics.play('double', { gap: 95 }); });
 
     buildSplit();
     refresh();
