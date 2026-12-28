@@ -138,11 +138,37 @@ struct WebView: UIViewRepresentable {
             decisionHandler(action.request.url?.host == home.host ? .allow : .cancel)
         }
 
-        // No connection: fall back to the copy already on the phone, if there is one.
+        // No connection: fall back to the copy already on the phone, and if there is none, offer to try again.
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            guard !triedCache else { return }
+            let problem = error as NSError
+            guard problem.domain == NSURLErrorDomain, problem.code != NSURLErrorCancelled else { return }
+            if triedCache { showRetry(in: webView); return }
             triedCache = true
             webView.load(URLRequest(url: home, cachePolicy: .returnCacheDataDontLoad))
+        }
+
+        // A page without its heading is one whose scripts did not arrive, which would look blank.
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            triedCache = false
+            webView.evaluateJavaScript("document.querySelector('main h1') !== null") { [weak self, weak webView] result, _ in
+                guard let self, let webView, (result as? Bool) != true else { return }
+                self.showRetry(in: webView)
+            }
+        }
+
+        // iOS stops the page to free memory while the app is in the background, which leaves it blank.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            webView.load(URLRequest(url: home))
+        }
+
+        private func showRetry(in webView: WKWebView) {
+            let page = """
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <body style="margin:0;height:100vh;display:flex;background:#000;color:#fff;font:-apple-system-body;text-align:center">
+            <main style="margin:auto;padding:24px"><h1>No connection</h1><p>Organisation could not load.</p>
+            <a href="\(home.absoluteString)?retry" style="display:inline-block;margin-top:12px;padding:16px 28px;border-radius:14px;background:#e6c96e;color:#000;font-weight:600;text-decoration:none">Try again</a></main>
+            """
+            webView.loadHTMLString(page, baseURL: home)
         }
 
         // The web app asks before replacing data with a backup.
