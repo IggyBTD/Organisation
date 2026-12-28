@@ -24,7 +24,7 @@
     targets: { Maths: 10, Physics: 7, Spanish: 1, Economics: 3, 'Computer Science': 3, English: 2 },
     // times: when each setting last changed. pastGoals: { day: minutes }, the goal that applied before that day
     times: Object.fromEntries(Sync.SETTINGS.map((k) => [k, 0])), pastGoals: { goalMin: {}, weekendMin: {} },
-    timer: null, items: [], events: [], last: { min: 30, picked: ['Maths'] }
+    items: [], events: [], last: { min: 30, picked: ['Maths'] }
   });
   const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
   const isTime = (s) => /^\d{2}:\d{2}$/.test(s);
@@ -44,7 +44,6 @@
     Object.keys(d.pastGoals).forEach((k) => {
       Object.entries((raw.pastGoals && raw.pastGoals[k]) || {}).sort().forEach(([day, min]) => { if (isDate(day) && num(min, 0)) d.pastGoals[k][day] = min; });
     });
-    d.timer = cleanTimer(raw.timer);
     if (raw.skip && isDate(raw.skip.date) && Array.isArray(raw.skip.names)) d.skip = { date: raw.skip.date, names: NAMES.filter((n) => raw.skip.names.includes(n)) };
     Object.entries(raw.gone || {}).forEach(([id, t]) => { if (num(t, 0)) d.gone[id] = t; });
     d.payouts = (Array.isArray(raw.payouts) ? raw.payouts : []).filter((p) => p && isDate(p.date) && num(p.cents, 0) > 0)
@@ -66,11 +65,6 @@
       kind: DATES[e.kind] ? e.kind : '', subject: DATES[e.kind] ? (NAMES.includes(e.subject) ? e.subject : NAMES[0]) : ''
     }));
     return d;
-  }
-  // It stores moments, not ticks, so it keeps the right time while the phone is locked, and any device can show it.
-  function cleanTimer(t) {
-    return t && t.run && NAMES.includes(t.subject) && isDate(t.day) && num(t.min, 0) > 0
-      ? { run: String(t.run), subject: t.subject, min: t.min, id: String(t.id || ''), day: t.day, since: num(t.since, 0), banked: num(t.banked, 0), at: num(t.at, 0) } : null;
   }
   function load() {
     try { return clean(JSON.parse(localStorage.getItem(KEY))) || fresh(); } catch { return fresh(); }
@@ -116,20 +110,6 @@
     Sync.SETTINGS.forEach((k) => { if (JSON.stringify(saved[k]) !== JSON.stringify(data[k])) data.setAt = data.times[k] = now; });
   }
   function save() { stamp(); write(); Sync.soon(); }
-
-  function setTimer(next) {
-    if (!next && data.timer) data.gone[Sync.over(data.timer)] = Date.now();
-    data.timer = next && { ...next, at: Date.now() };
-    save();
-  }
-  // Before it was synced, the running timer had its own place on the device.
-  const OLD_TIMER = 'organisation.timer';
-  try {
-    const t = JSON.parse(localStorage.getItem(OLD_TIMER));
-    if (t && !data.timer) { data.timer = cleanTimer({ ...t, run: uid(), at: Date.now() }); write(); }
-    if (t && !saveFailed) localStorage.removeItem(OLD_TIMER);
-  } catch { /* no timer to carry over */ }
-  const elapsed = (t = data.timer) => t.banked + (t.since ? Math.max(0, Date.now() - t.since) : 0);
 
   /* ---------- helpers ---------- */
   const pad = (n) => String(n).padStart(2, '0');
@@ -192,7 +172,7 @@
   };
 
   /* ---------- views ---------- */
-  const ui = { tab: 'home', selected: today(), month: today().slice(0, 7), editing: false, planning: false, adding: false, kind: 'study', subject: NAMES[0], min: 45, time: '', draft: '', arrived: null, taking: false, notice: '', repo: '', syncError: '', connecting: false, changing: false, dropping: false, dating: false, dateKind: 'exam', dateName: '', dateDay: '', edit: '', day: today(), replacing: false };
+  const ui = { tab: 'home', selected: today(), month: today().slice(0, 7), editing: false, planning: false, adding: false, kind: 'study', subject: NAMES[0], min: 45, time: '', draft: '', arrived: null, taking: false, notice: '', repo: '', syncError: '', connecting: false, changing: false, dating: false, dateKind: 'exam', dateName: '', dateDay: '', edit: '', day: today(), replacing: false };
 
   /* ---------- today's plan ---------- */
   const daysTo = (k) => Math.round((fromKey(k) - fromKey(today())) / 864e5);
@@ -222,13 +202,6 @@
     const left = data.targets[n] * 60 - minutesOn(thisWeek(), n);
     return left > 0 ? `${fmt(left)} left this week` : 'target met';
   }
-  const startButton = (n, min, id = '') => (data.timer ? '' : Haptics.wrap(`<button class="start" data-act="start" data-id="${esc(id)}" data-n="${n}" data-min="${min}" aria-label="Start ${n}, ${fmt(min)}">Start</button>`));
-  const clock = (ms) => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600); return `${h ? `${h}:` : ''}${h ? pad(Math.floor(s / 60) % 60) : Math.floor(s / 60)}:${pad(s % 60)}`; };
-  const timerLine = () => (elapsed() >= data.timer.min * 60000 ? `${fmt(data.timer.min)} done, keep going or finish` : `${data.timer.since ? '' : 'Paused, '}${fmt(data.timer.min)} planned`);
-  const timerCard = () => `<div class="card timer"><div class="between"><span class="grow"><span class="name">${data.timer.subject}</span><span class="small block" id="timer-line">${timerLine()}</span></span>` +
-    `<span class="timer-now ${data.timer.since ? '' : 'paused'}" id="timer-now" role="timer">${clock(elapsed())}</span></div>` +
-    `<div class="timer-buttons"><button class="quiet" data-act="timer-drop">${ui.dropping ? 'Sure?' : 'Discard'}</button><button class="quiet" data-act="timer-pause">${data.timer.since ? 'Pause' : 'Resume'}</button>` +
-    `${Haptics.wrap(`<button class="primary" id="timer-finish" data-act="timer-finish" ${elapsed() < 60000 ? 'disabled' : ''}>Finish</button>`)}</div></div>`;
 
   // Exam or deadline: on the calendar the day is already chosen, on the home screen it is asked for.
   const dateFields = (withDay) => `<form data-form="date" data-id="${esc(ui.edit)}" class="stack" tabindex="-1">` +
@@ -239,16 +212,12 @@
     (ui.edit ? saveButtons() : Haptics.wrap(`<button class="primary">Add ${ui.dateKind}</button>`)) + '</form>';
 
   function planSection() {
-    const plan = suggest(), off = skipped(), t = today(), { timer } = data;
-    // the block being studied right now is on the timer, not in the list
-    if (timer && !timer.id) { const i = plan.findIndex((b) => b.n === timer.subject); if (i >= 0) plan.splice(i, 1); }
+    const plan = suggest(), off = skipped(), t = today();
     const met = sum(studyDone().filter((i) => i.done === t)) >= goalFor(t);
     const rows = plan.map((b) => `<div class="row item">${tile(b.n)}<div class="grow"><div class="name">${b.n}</div><div class="small">${fmt(b.min)}, ${reason(b.n)}</div></div>` +
-      (ui.changing ? `<button class="text-btn" data-act="skip" data-id="${b.n}" aria-label="Skip ${b.n} today">Not today</button>` : startButton(b.n, b.min)) + '</div>').join('');
-    const own = data.items.some((i) => i.type === 'study' && dueOn(i, t) && !(timer && timer.id === i.id));
-    const empty = met ? 'Today\'s goal is met.' : off.length === NAMES.length ? 'Every subject is skipped today.' : timer && !own ? 'This is the last session for today.' : 'Your own sessions already fill today\'s goal.';
+      (ui.changing ? `<button class="text-btn" data-act="skip" data-id="${b.n}" aria-label="Skip ${b.n} today">Not today</button>` : '') + '</div>').join('');
+    const empty = met ? 'Today\'s goal is met.' : off.length === NAMES.length ? 'Every subject is skipped today.' : 'Your own sessions already fill today\'s goal.';
     return section('Today\'s plan', `<span class="head-right">${plan.length ? note(`${fmt(sum(plan))} left`) : ''}${plan.length || ui.changing ? `<button class="text-btn" data-act="change">${ui.changing ? 'Done' : 'Change'}</button>` : ''}</span>`) +
-      (timer ? timerCard() : '') +
       `<div class="card">${rows || `<div class="row"><span class="note">${empty}</span></div>`}` +
       (off.length && (ui.changing || !plan.length) ? `<button class="row plan-toggle" data-act="unskip"><span class="grow">Bring back ${off.join(', ')}</span></button>` : '') +
       opener('dating', ui.dating, CAL, 'Add an exam or deadline') + (ui.dating ? dateFields(true) : '') + '</div>';
@@ -307,7 +276,7 @@
     const dot = i.type === 'study' ? `<i class="dot" style="background:${SUBJECTS[i.subject].color}"></i>` : '';
     return `<div class="row item ${i.done ? 'done' : ''} ${ui.arrived === i.id ? 'arrive' : ''}" data-kind="item" data-key="${esc(i.id)}">` +
       `<span class="slot">${Haptics.wrap(`<button class="check" ${session ? `aria-label="Edit ${esc(i.name)}"` : `role="checkbox" aria-checked="${!!i.done}" aria-label="${esc(i.name)}"`} data-act="toggle" data-id="${esc(i.id)}"><span>${svg(CHECK, 15, 3.2)}</span></button>`)}</span>` +
-      `${rowText(i.id, esc(i.name), line && dot + line)}${!ui.editing && i.type === 'study' && dueOn(i, today()) ? startButton(i.subject, i.min, i.id) : ''}${removeButton('item', i.id, i.name)}</div>`;
+      `${rowText(i.id, esc(i.name), line && dot + line)}${removeButton('item', i.id, i.name)}</div>`;
   }
   function eventRow(e, over) {
     if (e.id && ui.edit === e.id) return editForm(e);
@@ -653,15 +622,6 @@
   // A drag must not also count as a tap on the tab it started on.
   nav.addEventListener('click', (e) => { if (swallowClick) e.stopPropagation(); }, true);
 
-  // On the other tabs the Home button carries the running clock.
-  function paintClock() {
-    const { timer } = data, show = timer && ui.tab !== 'home', label = tabs[0].querySelector('span');
-    const text = !show ? 'Home' : timer.since ? clock(elapsed()) : 'Paused';
-    if (label.textContent !== text) label.textContent = text;
-    tabs[0].classList.toggle('timing', !!show && !!timer.since);
-    if (show) tabs[0].setAttribute('aria-label', `Home, ${timer.subject} timer ${timer.since ? `at ${fmt(Math.floor(elapsed() / 60000))}` : 'paused'}`); else tabs[0].removeAttribute('aria-label');
-  }
-
   // Names each control by what it does, to find the same one again after the page is rebuilt.
   const controls = () => {
     const seen = {};
@@ -677,11 +637,8 @@
   // auto: nobody asked for this one, so leave the page alone if it would look the same
   function render(auto) {
     const html = (saveFailed ? '<p role="alert">This browser is blocking storage, so changes will be lost when you close the app.</p>' : '') + VIEWS[ui.tab]();
-    // the ticking clock is not a change
-    const now = data.timer ? html.replace(/(id="timer-now"[^>]*>)[^<]*/, '$1') : html;
-    paintClock();
-    if (auto === true && now === drawn) return;
-    drawn = now;
+    if (auto === true && html === drawn) return;
+    drawn = html;
     const active = main.contains(document.activeElement) ? nameOf(document.activeElement) : '';
     const caret = active && document.activeElement.matches('input[type=text]') ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
     // what is typed but not saved yet; fields with a data-field are already kept in ui or saved
@@ -744,12 +701,11 @@
   /* ---------- actions ---------- */
   const find = (id) => data.items.find((i) => i.id === id);
   const addDay = () => (ui.tab === 'calendar' ? ui.selected : today());
-  // A ticked plan becomes the session itself, so its time is only counted once. run names the
-  // timer it came from: the same on both devices, so finishing one timer twice is one session.
-  function logSession({ min, parts, day }, planId, run) {
-    const t = day <= today() ? day : today(), before = payFor(minutesByDay().get(t) || 0), log = run || uid();
+  // A ticked plan becomes the session itself, so its time is only counted once.
+  function logSession({ min, parts, day }, planId) {
+    const t = day <= today() ? day : today(), before = payFor(minutesByDay().get(t) || 0), log = uid();
     const session = { type: 'study', name: parts.map((p) => p.s).join(' + '), subject: parts[0].s, min, parts, done: t, log };
-    const plan = data.items.find((i) => i.log === log) || (planId && data.items.find((i) => i.id === planId && !i.done));
+    const plan = planId && data.items.find((i) => i.id === planId && !i.done);
     if (plan) Object.assign(plan, session);
     else data.items.push({ id: log, ...session, marked: false, latent: false, date: null, time: '' });
     data.last = { min, picked: parts.map((p) => p.s) };
@@ -767,12 +723,11 @@
     const name = nameOf(el);
     return () => { render(); const to = el.isConnected ? el : name && controls().get(name); if (to) to.focus({ preventScroll: true }); };
   }
-  function openLog(el, plan, options = {}) {
-    const { run } = options;
+  function openLog(el, plan) {
     LogSheet.open({
       subjects: SUBJECTS, last: plan ? { min: plan.min, picked: [plan.subject] } : data.last,
-      origin: middle(el), days: [today(), shiftDay(today(), -1)], ...options,
-      onLog: (session) => { if (run && data.timer && data.timer.run === run) setTimer(null); return logSession(session, plan && plan.id, run); },
+      origin: middle(el), days: [today(), shiftDay(today(), -1)],
+      onLog: (session) => logSession(session, plan && plan.id),
       onClose: comeBack(el)
     });
   }
@@ -794,23 +749,6 @@
       },
       onClose: comeBack(el)
     });
-  }
-  // The timer logs itself, unless it clearly ran on by mistake or past midnight: then you check it.
-  function finishTimer(el) {
-    ui.dropping = false;
-    const { subject, min, id, day, run } = data.timer, spent = Math.floor(elapsed() / 60000);
-    if (spent < 1) return;
-    const forgotten = spent > min + 60;
-    if (forgotten || day !== today()) {
-      openLog(el, { id, subject, min: Math.min(779, forgotten ? min : spent) }, {
-        run, day,
-        note: `The timer ran for ${fmt(spent)}. Check the time and the day.`
-      });
-      return;
-    }
-    const origin = middle(el), parts = [{ s: subject, m: spent }];
-    setTimer(null);
-    LogSheet.finish({ parts, min: spent, origin, result: logSession({ min: spent, parts, day: today() }, id, run), onClose: render });
   }
   // Opens the form that made a row, filled in.
   function edit(r) {
@@ -837,21 +775,6 @@
   }
   const glide = (el, options) => el.scrollIntoView({ behavior: Motion.still() ? 'auto' : 'smooth', ...options });
   const actions = {
-    start: (id, el) => {
-      if (data.timer) return;
-      setTimer({ run: uid(), subject: el.dataset.n, min: Number(el.dataset.min), id, day: today(), since: Date.now(), banked: 0 });
-      ui.tab = 'home';
-      ui.changing = false;
-      render();
-      main.scrollTo(0, 0);
-    },
-    'timer-pause': () => { ui.dropping = false; setTimer({ ...data.timer, banked: elapsed(), since: data.timer.since ? 0 : Date.now() }); render(); },
-    // time already studied takes a second tap to throw away
-    'timer-drop': () => {
-      if (elapsed() < 60000 || ui.dropping) { ui.dropping = false; setTimer(null); } else ui.dropping = true;
-      render();
-    },
-    'timer-finish': (id, el) => finishTimer(el),
     change: () => { ui.changing = !ui.changing; render(); },
     skip: (n) => { data.skip = { date: today(), names: [...skipped(), n] }; commit(); },
     unskip: () => { data.skip = { date: '', names: [] }; ui.changing = false; commit(); },
@@ -863,7 +786,7 @@
     },
     'date-kind': (id) => { ui.dateKind = id; render(); },
     plus: (id, el) => openLog(el, null),
-    tab: (id) => { ui.tab = id; ui.editing = false; ui.taking = false; ui.notice = ''; ui.adding = false; ui.planning = false; ui.changing = false; ui.dropping = false; ui.dating = false; ui.replacing = false; closeForms(); if (id === 'calendar') { ui.selected = today(); ui.month = today().slice(0, 7); } render(); main.scrollTo(0, 0); },
+    tab: (id) => { ui.tab = id; ui.editing = false; ui.taking = false; ui.notice = ''; ui.adding = false; ui.planning = false; ui.changing = false; ui.dating = false; ui.replacing = false; closeForms(); if (id === 'calendar') { ui.selected = today(); ui.month = today().slice(0, 7); } render(); main.scrollTo(0, 0); },
     jump: () => glide(document.getElementById('todo')),
     edit: () => { ui.editing = !ui.editing; render(); },
     toggle: (id, el) => {
@@ -872,8 +795,7 @@
       // a logged session is never un-ticked, because that would throw its time away
       if (i.done && i.type === 'study') { editSession(el, i); return; }
       // ticking a planned study session asks how long it really took
-      const { timer } = data, timed = timer && timer.id === id;
-      if (i.type === 'study') { if (timed && elapsed() >= 60000) finishTimer(el); else openLog(el, i, timed ? { run: timer.run } : {}); return; }
+      if (i.type === 'study') { openLog(el, i); return; }
       const flip = () => {
         const i = find(id);
         if (!i) return;
@@ -995,7 +917,6 @@
     try { localStorage.setItem(PREVIOUS, JSON.stringify({ at: Date.now(), data })); } catch { alert('There is no room to keep a copy of your data, so nothing was replaced.'); return; }
     next.gone = { ...data.gone, ...next.gone };
     next.times = data.times;
-    next.timer = data.timer;
     // going back to before a session was logged is meant, so the other device must not put it back
     next.items.forEach((i) => { const now = find(i.id); if (now && !i.done) i.log = now.log; });
     data = next;
@@ -1137,29 +1058,9 @@
   // another window of the app saved something
   window.addEventListener('storage', (e) => { if (e.key === KEY || e.key === null) reload(); });
   setInterval(refresh, 60000);
-  // only the running clock changes every second
-  setInterval(() => {
-    if (!data.timer || !data.timer.since) return;
-    paintClock();
-    const now = document.getElementById('timer-now');
-    if (!now) return;
-    const line = timerLine(), label = document.getElementById('timer-line');
-    now.textContent = clock(elapsed());
-    if (label.textContent !== line) { label.textContent = line; Haptics.play('thud'); }
-    document.getElementById('timer-finish').disabled = elapsed() < 60000;
-  }, 1000);
 
   render();
-  // What came in from the other device. If its timer took over from one running here, that time is not lost.
-  function receive(next) {
-    const { timer } = data;
-    data = next;
-    write();
-    if (!timer || !next.timer || next.timer.run === timer.run || Object.hasOwn(next.gone, Sync.over(timer))) return;
-    const min = Math.floor(elapsed(timer) / 60000);
-    if (min) openLog(nav.querySelector('.plus'), { subject: timer.subject, min: Math.min(779, min), id: timer.id }, { run: timer.run, day: timer.day, note: `A newer timer on your other device replaced this one after ${fmt(min)}. Log it?` });
-  }
-  Sync.start({ get: () => data, clean, calendar: setGoogle, set: receive, changed: refresh });
+  Sync.start({ get: () => data, clean, calendar: setGoogle, set: (next) => { data = next; write(); }, changed: refresh });
   if ('serviceWorker' in navigator) {
     // A new release is ready: start it as soon as nothing is open or half typed.
     let fresh = false;

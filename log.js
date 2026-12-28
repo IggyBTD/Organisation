@@ -113,16 +113,8 @@ const LogSheet = (() => {
     }, still() ? 0 : result.goal ? 320 : 200);
   }
 
-  // Straight to "session logged", for a timer that already knows the time.
-  function finish({ parts, min, origin, result, onClose }) {
-    if (root) return;
-    mount('Session logged', origin, onClose);
-    celebrate(parts, min, result);
-    reveal();
-  }
-
   // days: today and yesterday, as dates. editing: the parts of a session that is already logged.
-  function open({ subjects, last, origin, days, day, editing, note, onLog, onClose }) {
+  function open({ subjects, last, origin, days, day, editing, onLog, onClose }) {
     if (root) return;
     const names = Object.keys(subjects);
     const state = {
@@ -157,7 +149,6 @@ const LogSheet = (() => {
       '<div class="segmented when" role="group" aria-label="Day">' +
       ['Today', 'Yesterday'].map((d, i) => `<button data-s="day" data-d="${days[i]}">${d}</button>`).join('') +
       `<label class="other"><span></span><input type="date" max="${days[0]}" aria-label="Another day"></label></div>` +
-      (note ? `<p class="hint">${note}</p>` : '') +
       '<div class="sheet-body">' +
       `<div class="wheels"><div class="picker"><div class="band"></div>${wheel('h', 13, 'Hours', space)}<span class="unit" id="hunit">hours</span>` +
       `${wheel('m', 60, 'Minutes', space)}<span class="unit">min</span></div></div>` +
@@ -305,5 +296,5 @@ const LogSheet = (() => {
     reveal();
   }
 
-  return { open, finish };
+  return { open };
 })();

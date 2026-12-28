@@ -145,7 +145,6 @@ input[type=time]{flex:none;width:112px;border-radius:12px;background:var(--raise
 #nav [data-act=tab],.plus-slot{position:relative;flex:1 1 0;min-width:0;height:54px}
 #nav [data-act=tab]{z-index:1;border-radius:27px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--mute);font-size:11px;font-weight:600;transition:color .15s}
 #nav [data-act=tab][aria-current=page]{color:var(--ink)}
-#nav [data-act=tab].timing{color:var(--gold)}
 #nav.dragging [data-act=tab][aria-current=page]{color:var(--mute)}
 #nav.dragging [data-act=tab].over{color:var(--ink)}
 .lens{position:absolute;left:0;top:0;border-radius:27px;background:#2c2c31;pointer-events:none}
@@ -270,16 +269,8 @@ form.stack{scroll-margin-bottom:120px}
 }
 @media (max-width:360px){.stepper{gap:6px}.stepper .icon-btn{min-width:36px;width:36px}.row .grow.name{font-size:calc(14rem/17)}}
 
-/* ---------- today's plan and its timer ---------- */
-.start{min-width:68px;min-height:44px;padding:0 14px;border-radius:12px;background:var(--raise);color:var(--gold);font-size:calc(15rem/17);font-weight:600}
-.timer{padding:16px;margin-bottom:10px;box-shadow:inset 0 0 0 1.5px var(--gold)}
-.timer-now{font-size:calc(40rem/17);line-height:1;font-weight:700;letter-spacing:-.03em;color:var(--gold)}
-.timer-now.paused{color:var(--mute)}
-.timer-buttons{display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:8px;margin-top:14px}
-.timer-buttons button{min-height:48px;font-size:calc(15rem/17)}
-.timer-buttons .hx{display:grid}
+/* ---------- today's plan ---------- */
 .quiet{border-radius:14px;background:var(--raise);font-weight:600}
-.timer .primary:disabled{background:var(--raise)}
 .timefield input[type=date]{width:auto;min-width:130px;background:none}
 #sheet .when{flex:none;margin:4px 0 8px}
 #sheet .when+.hint{margin:0 0 8px}
@@ -324,10 +315,10 @@ form[tabindex]{outline:0}
 .result .hint{font-size:min(calc(13rem/17),20px)}
 .result .streak{font-size:min(calc(15rem/17),20px)}
 @container (max-width:16rem){
-  .between,.hero,.section,.head-right,.caption,.segmented,.timefield,.row:has(>.stepper,>.start,>.hx>.start){flex-wrap:wrap}
+  .between,.hero,.section,.head-right,.caption,.segmented,.timefield,.row:has(>.stepper){flex-wrap:wrap}
   .head-right{flex:0 1 auto}
-  .row:has(>.stepper,>.start,>.hx>.start)>.grow{flex-basis:calc(100% - 60px)}
-  .row>:is(.stepper,.start,.hx:has(.start)){margin-left:auto}
+  .row:has(>.stepper)>.grow{flex-basis:calc(100% - 60px)}
+  .row>.stepper{margin-left:auto}
   .count{align-items:flex-start}
   .choices{grid-template-columns:minmax(0,1fr)}
   .timefield{padding-block:8px}
