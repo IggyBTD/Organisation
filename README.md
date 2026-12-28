@@ -4,7 +4,7 @@ A simple, distraction-free planner for study time, to-dos and events. Installs o
 
 For sync, use a fine-grained token that can only reach the data repository and that expires.
 
-Each day it suggests what to study, from the daily goal, how far each subject is behind its weekly target, and how close its next exam or deadline is. The logic is in plan.js.
+Each day it suggests what to study and when, from the daily goal, how far each subject is behind its weekly target, and how close its next exam or deadline is. Sessions last about an hour with 20-minute breaks, start at the time set in Profile, and go around events that have a time. The logic is in plan.js.
 
 ## Google Calendar
 

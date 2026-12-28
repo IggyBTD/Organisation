@@ -6,7 +6,7 @@ const Sync = (() => {
   const FILE = 'organisation.json';
   const CALENDAR = 'calendar.json'; // written by google/calendar.gs, only read here
   const LISTS = ['items', 'events', 'payouts'];
-  const SETTINGS = ['name', 'goalMin', 'weekendMin', 'vaultStart', 'targets', 'skip'];
+  const SETTINGS = ['name', 'goalMin', 'weekendMin', 'vaultStart', 'targets', 'startMin'];
   const SYNCED = 'organisation.synced'; // when this device last managed to sync
   // refused: GitHub will keep saying no until the token is replaced
   const state = { at: 0, error: '', refused: false };
